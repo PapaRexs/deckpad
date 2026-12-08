@@ -1,0 +1,63 @@
+DeckPad: set up your stream deck
+================================
+
+GETTING STARTED (about 2 minutes)
+
+1. Plug the deck into a USB port on your computer.
+
+2. Double-click DeckPad.exe.
+
+   If Windows shows "Windows protected your PC", click "More info" and then
+   "Run anyway". DeckPad is small and safe; Windows says this about any
+   program it hasn't seen before.
+
+3. A window opens with a picture of your deck. Click any key, button or
+   knob in the picture and choose what it should do. Changes save
+   straight away.
+
+   Tip: pressing a button on the deck lights it up in the picture, so you
+   can see which one is which.
+
+4. When you're done, close the window. DeckPad keeps running quietly in
+   the background so the deck keeps working, and it starts by itself when
+   the computer turns on. You don't need to do anything else.
+
+   You can delete DeckPad.exe from your Downloads or USB stick afterwards.
+   DeckPad has already copied itself onto your computer.
+
+
+CHANGING THINGS LATER
+
+Open the Start menu and click DeckPad.
+
+
+WHAT THE DECK HAS
+
+- 6 keys with little screens. These belong to a "page". Add more pages
+  if you want more keys, and flip between them with the buttons.
+- 3 plain buttons underneath. They do the same thing on every page.
+- 1 big knob and 2 small knobs. Turn them, or press them like a button.
+  Each knob also does the same thing on every page.
+
+Things a key, button or knob can do:
+- open a program, a file, a folder or a website
+- press a keyboard shortcut (for example Ctrl+C), or type some text
+- control music and volume, or mute your microphone
+- scroll, switch pages, or change the deck's brightness
+
+
+IF SOMETHING ISN'T WORKING
+
+- The window says "Deck not found": unplug the deck, wait a few
+  seconds, and plug it back in, or try a different USB port.
+- The keys are dark but the deck is connected: "Deck brightness" at the
+  bottom of the window may be set all the way down (Off). Slide it right.
+- Click "Help" in DeckPad and choose Yes. This copies some technical
+  details that you can paste into a message to whoever gave you the deck.
+- Don't run the deck's original "VSD Craft" software at the same time
+  as DeckPad.
+
+
+REMOVING DECKPAD
+
+Open Settings > Apps, find DeckPad, and choose Uninstall.

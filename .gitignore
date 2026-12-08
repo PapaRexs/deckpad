@@ -1,0 +1,14 @@
+# Build tools: two NuGet packages unpacked here (about 174 MB). See README.md.
+/tools/
+
+# Build output, and the gift package made from it
+/app/bin/
+/dist/DeckPad.zip
+/dist/DeckPad/DeckPad.exe
+
+# Python
+/.venv/
+__pycache__/
+
+# Probe logs hold the deck's serial number
+probe-log*.txt
