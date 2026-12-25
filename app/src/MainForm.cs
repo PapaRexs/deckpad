@@ -307,9 +307,10 @@ internal sealed class MainForm : Form
 
     void RenamePage()
     {
-        string name = Microsoft.VisualBasic.Interaction.InputBox("Name for this page:", "Rename page", app.CurrentPage.Name);
+        var page = app.CurrentPage;   // the deck can switch pages while the question is open
+        string name = Microsoft.VisualBasic.Interaction.InputBox("Name for this page:", "Rename page", page.Name);
         if (string.IsNullOrWhiteSpace(name)) return;
-        app.CurrentPage.Name = name.Trim();
+        page.Name = name.Trim();
         app.ConfigChanged();
         UpdatePageBar();
     }
@@ -317,10 +318,14 @@ internal sealed class MainForm : Form
     void DeletePage()
     {
         if (app.Cfg.Pages.Count <= 1) return;
-        if (MessageBox.Show(this, $"Delete page \"{app.CurrentPage.Name}\" and its 6 keys?", "Delete page", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-        app.Cfg.Pages.RemoveAt(app.PageIndex);
+        var page = app.CurrentPage;   // the deck can switch pages while the question is open
+        if (MessageBox.Show(this, $"Delete page \"{page.Name}\" and its 6 keys?", "Delete page", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        int at = app.Cfg.Pages.IndexOf(page);
+        if (at < 0) return;
+        int shown = app.PageIndex > at ? app.PageIndex - 1 : app.PageIndex;
+        app.Cfg.Pages.RemoveAt(at);
         app.ConfigChanged();
-        app.SetPage(Math.Min(app.PageIndex, app.Cfg.Pages.Count - 1));
+        app.SetPage(Math.Min(shown, app.Cfg.Pages.Count - 1));
         ShowEditor();
     }
 
@@ -393,7 +398,7 @@ internal sealed class MainForm : Form
         actionEditor.Bind(slot.Action);
         actionEditor.Changed += (_, __) =>
         {
-            if (slot.Icon.Auto) slot.Icon = Actions.AutoIcon(slot.Action, slot.Icon);
+            if (slot.Icon.Auto || Config.HasOldStarterLook(slot)) slot.Icon = Actions.AutoIcon(slot.Action, slot.Icon);
             KeyChanged(idx);
             SyncLook(slot);
         };

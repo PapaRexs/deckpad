@@ -119,7 +119,13 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         try { Deck.Shutdown(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
     }
 
-    void OnSessionEnding(object sender, SessionEndingEventArgs e) => Shutdown();
+    // Another program can still stop Windows from shutting down. DeckPad then carries on (OnTick connects the deck
+    // again), so this must not count as DeckPad's own shutdown, which happens only once.
+    void OnSessionEnding(object sender, SessionEndingEventArgs e)
+    {
+        SaveNow();
+        try { Deck.Shutdown(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
+    }
 
     // Switching Windows between light and dark arrives as a "General" change.
     void OnPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)

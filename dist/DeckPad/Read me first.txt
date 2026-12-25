@@ -58,6 +58,12 @@ IF SOMETHING ISN'T WORKING
   as DeckPad.
 
 
+GETTING A NEWER VERSION
+
+Double-click the new DeckPad.exe. It replaces the old one and keeps your
+setup.
+
+
 REMOVING DECKPAD
 
 Open Settings > Apps, find DeckPad, and choose Uninstall.

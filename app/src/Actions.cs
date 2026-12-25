@@ -178,7 +178,9 @@ internal static class Actions
 
     static void RunCommand(string command, bool hidden)
     {
-        var psi = new ProcessStartInfo("cmd.exe", "/c " + command)
+        // With /s, cmd takes off exactly the outer quotes added here. Without it, a command with two quoted parts
+        // ("C:\My App\app.exe" "my file.txt") loses its first and last quote and fails.
+        var psi = new ProcessStartInfo("cmd.exe", "/s /c \"" + command + "\"")
         {
             UseShellExecute = false,
             CreateNoWindow = hidden,

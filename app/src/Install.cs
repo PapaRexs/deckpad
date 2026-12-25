@@ -1,9 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -31,7 +33,7 @@ internal static class Install
         try
         {
             Directory.CreateDirectory(Dir);
-            File.Copy(Here, ExePath, true);
+            CopyExe();
             foreach (var f in Directory.GetFiles(Path.GetDirectoryName(Here), "*.deckpad"))
                 File.Copy(f, Path.Combine(Dir, Path.GetFileName(f)), true);
             Log.Write("Installed to " + Dir);
@@ -42,6 +44,34 @@ internal static class Install
             Log.Write("Install failed, running from " + Here + " instead: " + ex.Message);
             return false;
         }
+    }
+
+    /// <summary>A copy that was just closed can hold its file for a moment longer, so this keeps trying for 5 seconds.</summary>
+    static void CopyExe()
+    {
+        for (int tries = 0; ; tries++)
+        {
+            try { File.Copy(Here, ExePath, true); return; }
+            catch (Exception ex) when (tries < 25 && ex is IOException or UnauthorizedAccessException) { Thread.Sleep(200); }
+        }
+    }
+
+    /// <summary>Whether this exe should replace the installed one: it is not the same file and not an older version.</summary>
+    public static bool IsUpdate()
+    {
+        try
+        {
+            if (!File.Exists(ExePath)) return true;
+            if (VersionOf(Here) < VersionOf(ExePath)) return false;
+            return !File.ReadAllBytes(Here).SequenceEqual(File.ReadAllBytes(ExePath));
+        }
+        catch (Exception ex) { Log.Write("Update check: " + ex.Message); return false; }
+    }
+
+    static Version VersionOf(string exe)
+    {
+        var v = FileVersionInfo.GetVersionInfo(exe);
+        return new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart, v.FilePrivatePart);
     }
 
     public static void StartInstalled(string[] args)
@@ -98,7 +128,7 @@ internal static class Install
         }
     }
 
-    // ---- .lnk writing through the shell's own ShellLink object -------------------------
+    // ---- .lnk files through the shell's own ShellLink object ---------------------------
 
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     class ShellLink { }
@@ -124,6 +154,31 @@ internal static class Install
         void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, int reserved);
         void Resolve(IntPtr hwnd, int flags);
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+
+    /// <summary>
+    /// The program a shortcut starts and the options it passes. False if it does not simply point at a program file
+    /// (store apps, documents, "advertised" installer shortcuts): then the shortcut itself is what should be opened.
+    /// </summary>
+    public static bool ReadShortcut(string lnk, out string target, out string options)
+    {
+        target = options = "";
+        var link = (IShellLinkW)new ShellLink();
+        try
+        {
+            ((IPersistFile)link).Load(lnk, 0);
+            var path = new StringBuilder(1024);
+            var args = new StringBuilder(4096);
+            link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
+            link.GetArguments(args, args.Capacity);
+            target = path.ToString();
+            options = args.ToString();
+            string installer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Installer") + "\\";
+            return target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target)
+                   && !target.StartsWith(installer, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) { Log.Write("Shortcut " + Path.GetFileName(lnk) + ": " + ex.Message); return false; }
+        finally { Marshal.ReleaseComObject(link); }
     }
 
     static void WriteShortcut(string lnk, string target, string workDir, string description)

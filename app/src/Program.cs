@@ -9,14 +9,14 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Set up what each key, button and knob on your stream deck does.")]
 [assembly: AssemblyProduct("DeckPad")]
 [assembly: AssemblyCopyright("Made for friends and family")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace DeckPad;
 
 internal static class Program
 {
-    public const string Version = "1.0";
+    public const string Version = "1.1";
 
     static bool Has(string[] args, string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
 
@@ -37,8 +37,14 @@ internal static class Program
         }
         if (!first)
         {
-            showRequest.Set();   // already running: ask that copy to open its window
-            return;
+            // Already running. A different DeckPad.exe is an update: close the running copy and carry on below, which
+            // installs this one. Otherwise ask the running copy to open its window.
+            bool update = !Install.IsInstalledCopy && !Has(args, "--no-install") && Install.IsUpdate();
+            if (!update || !CloseRunning(mutex, quitRequest))
+            {
+                showRequest.Set();
+                return;
+            }
         }
 
         // First double-click from a USB stick or Downloads: install for this user and run the installed copy.
@@ -71,6 +77,14 @@ internal static class Program
         GC.KeepAlive(mutex);
     }
 
+    /// <summary>Asks the running copy to quit and waits for it. True once it has.</summary>
+    static bool CloseRunning(Mutex mutex, EventWaitHandle quitRequest)
+    {
+        quitRequest.Set();
+        try { return mutex.WaitOne(10000); }
+        catch (AbandonedMutexException) { return true; }   // it ended without letting go of the mutex: ours now
+    }
+
     static void RunUninstall(Mutex mutex, bool first, EventWaitHandle quitRequest)
     {
         if (MessageBox.Show("Remove DeckPad from this computer?\n\nThe deck stops working until DeckPad is installed again.",
@@ -79,8 +93,7 @@ internal static class Program
                 "Remove DeckPad", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         if (!first)
         {
-            quitRequest.Set();   // close the running copy first, so the deck is blanked and the files are free
-            try { mutex.WaitOne(10000); } catch (AbandonedMutexException) { }
+            CloseRunning(mutex, quitRequest);   // first, so the deck is blanked and the files are free
         }
         Install.Uninstall(deleteSettings);
         MessageBox.Show("DeckPad has been removed.", "Remove DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Information);

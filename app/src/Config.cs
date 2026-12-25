@@ -145,6 +145,19 @@ public sealed class Config
         try { return Path.GetFileName(name.Trim()); } catch { return ""; }
     }
 
+    static List<KeySlot> starters;
+
+    /// <summary>
+    /// True when a key still has the name and symbol of a starter key ("Browser" with a globe) but does something else
+    /// now. Its look should then follow the new action, as it does for a key that started empty.
+    /// </summary>
+    public static bool HasOldStarterLook(KeySlot slot)
+    {
+        starters ??= Defaults().Pages.SelectMany(p => p.Keys).ToList();
+        return string.IsNullOrEmpty(slot.Icon.Image) && starters.Any(d => d.Icon.Label == slot.Icon.Label && d.Icon.Symbol == slot.Icon.Symbol
+            && (d.Action.Type != slot.Action.Type || !string.Equals(d.Action.Target, slot.Action.Target, StringComparison.OrdinalIgnoreCase)));
+    }
+
     static KeySlot Key(string type, string target, string label, string symbol, string back) => new KeySlot
     {
         Action = ActionSpec.Of(type, target),

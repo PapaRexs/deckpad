@@ -145,9 +145,24 @@ internal sealed class ActionEditor : UserControl
         {
             case "app":
                 body.Controls.Add(Caption("Program or file (tip: Browse starts in your Start menu):"));
-                body.Controls.Add(PathRow(spec.Target, v => spec.Target = v, BrowseProgram));
+                var options = Field(spec.Args, v => spec.Args = v);
+                body.Controls.Add(PathRow(spec.Target, v => spec.Target = v, current =>
+                {
+                    string picked = BrowseProgram(current);
+                    if (picked == null) return null;
+                    // Some programs only start with the options in their shortcut (Discord: Update.exe --processStart ...).
+                    string wanted = "";
+                    if (picked.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && Install.ReadShortcut(picked, out var target, out var args))
+                    {
+                        picked = target;
+                        wanted = args;
+                    }
+                    else if (string.Equals(picked, current, StringComparison.OrdinalIgnoreCase)) return picked;   // the same one: keep its options
+                    options.Text = wanted;
+                    return picked;
+                }));
                 body.Controls.Add(Caption("Extra options for the program (optional):"));
-                body.Controls.Add(Field(spec.Args, v => spec.Args = v));
+                body.Controls.Add(options);
                 if (!turn)
                 {
                     var again = new CheckBox { Text = "Second press closes it", AutoSize = true, Checked = spec.SecondPressCloses, Margin = new Padding(0, S(8), 0, 0) };
@@ -372,7 +387,7 @@ internal sealed class ActionEditor : UserControl
         {
             Title = "Choose a program or file",
             Filter = "Programs and shortcuts|*.exe;*.lnk;*.bat;*.cmd|All files|*.*",
-            DereferenceLinks = true,
+            DereferenceLinks = false,   // a shortcut comes back as itself, so its options can be read too
         };
         try
         {
