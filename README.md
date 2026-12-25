@@ -84,3 +84,7 @@ that bad boot-logo writes can brick the device.
 
 The Python tools need `pip install hidapi pillow`. `python probe.py` numbers the keys and logs every
 press and turn to `probe-log.txt`.
+
+## License
+
+[MIT](LICENSE)
