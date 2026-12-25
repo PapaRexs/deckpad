@@ -19,7 +19,7 @@ internal sealed class ActionEditor : UserControl
     readonly NumericUpDown stepBox;
     readonly Label stepLead, stepUnit;
     ActionSpec spec;
-    bool loading;
+    bool loading, stepShown = true;
 
     public event EventHandler Changed;
 
@@ -41,7 +41,7 @@ internal sealed class ActionEditor : UserControl
             FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, Location = Point.Empty,
         };
-        typeBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(320), MaxDropDownItems = 12 };
+        typeBox = new PickBox { Width = S(320) };
         foreach (var t in Actions.Types) typeBox.Items.Add(t.Name);
         typeBox.SelectedIndexChanged += OnTypeChanged;
 
@@ -58,7 +58,7 @@ internal sealed class ActionEditor : UserControl
         };
         col.Controls.Add(typeBox);
         col.Controls.Add(body);
-        stepRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(6), 0, 0), Visible = false };
+        stepRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(6), 0, 0) };
         stepBox = new NumberBox { Minimum = 1, Maximum = 20, Value = 1, Width = S(56) };
         stepLead = new Label { AutoSize = true, Margin = new Padding(0, S(4), S(4), 0) };
         stepUnit = new Label { AutoSize = true, Margin = new Padding(S(4), S(4), 0, 0) };
@@ -83,7 +83,8 @@ internal sealed class ActionEditor : UserControl
         if (spec == null) return;
         var info = Actions.StepInfo(spec);
         bool show = info != null && (turn || spec.Type == "brightness");
-        stepRow.Visible = show;
+        // Only when it changes: making a control visible also makes Windows create it at once, off screen and slowly.
+        if (stepShown != show) stepRow.Visible = stepShown = show;
         if (!show) return;
         bool was = loading;
         loading = true;
@@ -237,7 +238,7 @@ internal sealed class ActionEditor : UserControl
 
     Control Choice((string Id, string Name)[] options)
     {
-        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(320) };
+        var box = new PickBox { Width = S(320) };
         foreach (var o in options) box.Items.Add(o.Name);
         int idx = Array.FindIndex(options, o => o.Id == spec.Target);
         if (idx < 0) { idx = 0; spec.Target = options[0].Id; }
@@ -260,7 +261,7 @@ internal sealed class ActionEditor : UserControl
     {
         var options = Actions.BrightnessOptions;
         if (!Actions.IsToggle(spec.Target) && spec.Target != "down") spec.Target = "up";
-        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(320) };
+        var box = new PickBox { Width = S(320) };
         foreach (var o in options) box.Items.Add(o.Name);
         box.SelectedIndex = Actions.IsToggle(spec.Target) ? 2 : spec.Target == "down" ? 1 : 0;
 

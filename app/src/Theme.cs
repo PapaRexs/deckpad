@@ -337,6 +337,51 @@ internal sealed class NumberBox : NumericUpDown
     }
 }
 
+/// <summary>
+/// A drop-down list that is quick to make. Windows fits an ordinary one to its items again after every single item it
+/// takes in, which was most of the time it took to show a knob's settings. This one is fitted once, when it opens.
+/// </summary>
+internal sealed class PickBox : ComboBox
+{
+    const int WM_SETREDRAW = 0x000B, MostShown = 30;   // Windows opens an ordinary list to 30 items at most, too
+
+    public PickBox()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        IntegralHeight = false;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        Native.SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+        base.OnHandleCreated(e);   // adds the items
+        Native.SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+    }
+
+    protected override void OnDropDown(EventArgs e)
+    {
+        DropDownHeight = ItemHeight * Math.Max(1, Math.Min(Items.Count, MostShown)) + 2;
+        base.OnDropDown(e);
+    }
+}
+
+/// <summary>Puts off all layout inside a control while many parts of it change, and does it once at the end.</summary>
+internal static class LayoutPause
+{
+    public static void Begin(Control c)
+    {
+        c.SuspendLayout();
+        foreach (Control child in c.Controls) if (child.Controls.Count > 0) Begin(child);
+    }
+
+    public static void End(Control c)
+    {
+        foreach (Control child in c.Controls) if (child.Controls.Count > 0) End(child);
+        c.ResumeLayout(false);
+        c.PerformLayout();
+    }
+}
+
 /// <summary>A group box whose frame follows dark mode. The Windows theme draws a bright frame on a dark window.</summary>
 internal sealed class TitledBox : GroupBox
 {

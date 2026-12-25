@@ -105,6 +105,7 @@ internal static class Native
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr param);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);

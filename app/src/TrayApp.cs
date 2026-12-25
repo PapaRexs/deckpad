@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -16,6 +17,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     public Page CurrentPage => Cfg.Pages[Math.Max(0, Math.Min(PageIndex, Cfg.Pages.Count - 1))];
     public int PageCount => Cfg.Pages.Count;
     public readonly Deck Deck = new Deck();
+    readonly DeckWriter writer;
     public bool MicMuted { get; private set; }
     public bool Quitting { get; private set; }
 
@@ -33,6 +35,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     public TrayApp(bool startHidden)
     {
         _ = invoker.Handle;   // create the window used to hop onto this thread
+        writer = new DeckWriter(Deck);
 
         Cfg = Store.Load(out bool firstRun, out bool readFailed);
         if (!readFailed) Store.CleanIcons(Cfg);   // after a failed read, keep the old pictures in case the settings come back
@@ -116,7 +119,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         if (shutDown) return;
         shutDown = true;
         SaveNow();
-        try { Deck.Shutdown(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
+        try { writer.ShutdownDeck(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
     }
 
     // Another program can still stop Windows from shutting down. DeckPad then carries on (OnTick connects the deck
@@ -124,7 +127,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     void OnSessionEnding(object sender, SessionEndingEventArgs e)
     {
         SaveNow();
-        try { Deck.Shutdown(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
+        try { writer.ShutdownDeck(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
     }
 
     // Switching Windows between light and dark arrives as a "General" change.
@@ -158,9 +161,10 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     {
         ticks++;
         if (!Deck.Connected) { if (ticks % 2 == 0) TryConnect(); }
-        else if (ticks % 10 == 0) Deck.KeepAlive();
+        else if (ticks % 10 == 0) writer.KeepAlive();
         if (saveDue) SaveNow();
         if (ticks % 3 == 0) CheckMic();
+        if (ticks == 5 && form == null) form = new MainForm(this);   // made ahead of time, so it opens quickly
     }
 
     /// <summary>Keeps a mic-mute key's look right when the mic is muted somewhere else (Windows, a call app).</summary>
@@ -184,9 +188,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
 
     void InitDeck()
     {
-        Deck.Wake();
-        Deck.SetBrightness(Cfg.Brightness);
-        Deck.ClearAll();
+        writer.Start(Cfg.Brightness);
         RefreshKeys();
         form?.UpdateStatus();
     }
@@ -207,13 +209,25 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         var page = CurrentPage;
         double light = BrightnessCurve.Picture(Cfg.Brightness);   // 0: the keys show nothing, only black; below 1: darker than the deck's dimmest level
         shownPicture = light;
-        for (int i = 0; i < 6; i++)
-        {
-            using var art = light <= 0 ? Black(Deck.Model.KeyPixels) : IconRenderer.Render(page.Keys[i].Icon, Deck.Model.KeyPixels, IsAlert(page.Keys[i]));
-            using var dim = light > 0 && light < 1 ? Dim(art, light) : null;
-            if (!Deck.SetKeyImage(i + 1, dim ?? art)) return;
-        }
-        Deck.Refresh();
+        var six = new byte[6][];
+        for (int i = 0; i < 6; i++) six[i] = KeyJpeg(page.Keys[i], light);
+        writer.Show(six);
+    }
+
+    /// <summary>Finished key pictures by look, so going back to a page does not draw them again.</summary>
+    readonly Dictionary<string, byte[]> jpegs = new Dictionary<string, byte[]>();
+
+    byte[] KeyJpeg(KeySlot slot, double light)
+    {
+        int px = Deck.Model.KeyPixels;
+        bool alert = IsAlert(slot);
+        var icon = slot.Icon;
+        string look = light <= 0 ? "black " + px : string.Join("\n", px, Deck.Model.RotateImages, light, alert, icon.Label, icon.Symbol, icon.Image, icon.Back, icon.Fore);
+        if (jpegs.TryGetValue(look, out var jpeg)) return jpeg;
+        using var art = light <= 0 ? Black(px) : IconRenderer.Render(icon, px, alert);
+        using var dim = light > 0 && light < 1 ? Dim(art, light) : null;
+        if (jpegs.Count >= 300) jpegs.Clear();   // about 2 KB each
+        return jpegs[look] = Deck.EncodeKey(dim ?? art);
     }
 
     /// <summary>The key pictures' light share as last sent to the deck (see BrightnessCurve.Picture).</summary>
@@ -321,7 +335,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     public void SetBrightness(int value)
     {
         Cfg.Brightness = Math.Max(0, Math.Min(100, value));
-        Deck.SetBrightness(Cfg.Brightness);
+        writer.SetBrightness(Cfg.Brightness);
         if (BrightnessCurve.Picture(Cfg.Brightness) != shownPicture)
         {
             // Off, or below the deck's dimmest level: the pictures change. Wait until the slider stops moving, so a drag
@@ -338,7 +352,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         Cfg.Normalize();
         PageIndex = 0;
         if (SaveNow()) Store.CleanIcons(Cfg);
-        Deck.SetBrightness(Cfg.Brightness);
+        writer.SetBrightness(Cfg.Brightness);
         RefreshKeys();
         ApplyTheme();
         form?.Reload();

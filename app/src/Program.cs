@@ -9,14 +9,14 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Set up what each key, button and knob on your stream deck does.")]
 [assembly: AssemblyProduct("DeckPad")]
 [assembly: AssemblyCopyright("Made for friends and family")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace DeckPad;
 
 internal static class Program
 {
-    public const string Version = "1.1";
+    public const string Version = "1.2";
 
     static bool Has(string[] args, string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
 

@@ -38,6 +38,17 @@ internal sealed class MainForm : Form
     PictureBox lookPreview;
     TextBox labelBox;
     Button programIconButton;
+    Label keyTitle, keyNote;
+    ActionEditor keyAction;
+
+    // The editors on the right are kept and shown again: making their controls is by far the slowest thing this window
+    // does. All six keys share one, filled in again for each key; every button and knob has its own.
+    FlowLayoutPanel keyPanel, shownPanel;
+    readonly Dictionary<DeckControl, FlowLayoutPanel> otherPanels = new Dictionary<DeckControl, FlowLayoutPanel>();
+    KeySlot keySlot;     // the key in keyPanel
+    int keyIndex;
+    bool editorBehind;   // the deck switched pages and the editor still shows the key from before
+    readonly Timer editorTimer = new Timer { Interval = 60 };
 
     public MainForm(TrayApp app)
     {
@@ -71,7 +82,7 @@ internal sealed class MainForm : Form
         // Dark mode, at the right end of the same row.
         var look = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, WrapContents = false, Padding = new Padding(0, S(8), S(10), S(2)) };
         var darkLabel = new Label { Text = "Dark mode:", AutoSize = true, Margin = new Padding(0, S(7), 0, 0) };
-        darkMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(130), Margin = new Padding(S(4), S(3), 0, 0) };
+        darkMode = new PickBox { Width = S(130), Margin = new Padding(S(4), S(3), 0, 0) };
         foreach (var c in Theme.Choices) darkMode.Items.Add(c.Name);
         darkMode.SelectedIndexChanged += (_, __) =>
         {
@@ -132,10 +143,13 @@ internal sealed class MainForm : Form
         root.Controls.Add(header, 0, 0);
         root.Controls.Add(middle, 0, 1);
         root.Controls.Add(bottom, 0, 2);
+        LayoutPause.Begin(root);
         Controls.Add(root);
 
+        editorTimer.Tick += (_, __) => CatchUp();
         Theme.Follow(this);   // also colours everything added later, such as the editor on the right
         Reload();
+        LayoutPause.End(root);
     }
 
     int S(float v) => (int)Math.Round(v * s);
@@ -157,6 +171,7 @@ internal sealed class MainForm : Form
         UpdatePageBar();
         UpdateStatus();
         view.Selected = selected;
+        ForgetEditors();
         ShowEditor();
     }
 
@@ -164,15 +179,35 @@ internal sealed class MainForm : Form
     {
         ClearPreviews();
         UpdatePageBar();
-        if ((int)selected <= 5 || IsPageAction()) ShowEditor();
         view.Invalidate();
+        if ((int)selected > 5) return;
+        // Presses on the deck come first: the editor follows a moment later, once when pages are flipped quickly, and
+        // not at all while the window is closed.
+        editorBehind = true;
+        editorTimer.Stop();
+        if (Visible) editorTimer.Start();
+    }
+
+    void CatchUp()
+    {
+        editorTimer.Stop();
+        if (!editorBehind || !Visible) return;
+        // A question or file chooser is open: its answer is meant for the key the editor shows now.
+        if (!Native.IsWindowEnabled(Handle)) { editorTimer.Start(); return; }
+        ShowEditor();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (Visible) CatchUp();
+        base.OnVisibleChanged(e);
     }
 
     public void KeysChanged()
     {
         ClearPreviews();
         view.Invalidate();
-        if (lookPreview != null && (int)selected <= 5) UpdatePreview(app.CurrentPage.Keys[(int)selected]);
+        if (keySlot != null) UpdatePreview(keySlot);
     }
 
     public void Flash(DeckControl c) => view.Flash(c);
@@ -239,7 +274,11 @@ internal sealed class MainForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) ClearPreviews();
+        if (disposing)
+        {
+            ClearPreviews();
+            editorTimer.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -274,13 +313,11 @@ internal sealed class MainForm : Form
     void Select(DeckControl c, bool fromDeck)
     {
         if (fromDeck) view.Flash(c);
-        if (c == selected && editor.Controls.Count > 0) return;   // already showing it: don't rebuild on every knob click
+        if (c == selected && shownPanel != null) return;   // already showing it: don't rebuild on every knob click
         selected = c;
         view.Selected = c;
         ShowEditor();
     }
-
-    bool IsPageAction() => false;
 
     // ---- Pages ------------------------------------------------------------------
 
@@ -300,6 +337,7 @@ internal sealed class MainForm : Form
         bool noSwitcher = !app.Cfg.Buttons.Any(b => b.Type == "page") && !app.Cfg.Knobs.Any(k => k.Left.Type == "page" || k.Right.Type == "page" || k.Press.Type == "page")
                           && !app.Cfg.Pages.SelectMany(p => p.Keys).Any(k => k.Action.Type == "page");
         app.SetPage(at);
+        ForgetEditors();   // "Go to page ..." lists have one page more
         ShowEditor();
         if (noSwitcher)
             MessageBox.Show(this, "Page added. To switch pages on the deck, set a button or knob to \"Switch page\".", "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -313,6 +351,7 @@ internal sealed class MainForm : Form
         page.Name = name.Trim();
         app.ConfigChanged();
         UpdatePageBar();
+        ShowKeyPage();
     }
 
     void DeletePage()
@@ -326,6 +365,7 @@ internal sealed class MainForm : Form
         app.Cfg.Pages.RemoveAt(at);
         app.ConfigChanged();
         app.SetPage(Math.Min(shown, app.Cfg.Pages.Count - 1));
+        ForgetEditors();   // "Go to page ..." lists have one page less
         ShowEditor();
     }
 
@@ -349,25 +389,60 @@ internal sealed class MainForm : Form
 
     void ShowEditor()
     {
+        editorTimer.Stop();
+        editorBehind = false;
         editor.SuspendLayout();
-        var old = editor.Controls.Cast<Control>().ToArray();
-        editor.Controls.Clear();
-        foreach (var c in old) c.Dispose();
-        lookPreview = null;
-        labelBox = null;
-        programIconButton = null;
-
-        var col = Column();
-        col.Controls.Add(new Label { Text = TitleOf(selected), AutoSize = true, Font = new Font(Font.FontFamily, Font.Size + 4, FontStyle.Bold), Margin = new Padding(0, 0, 0, S(2)) });
+        FlowLayoutPanel panel;
         int i = (int)selected;
-        if (i <= 5) BuildKey(col, i);
-        else if (i <= 8) BuildButton(col, i - 6);
-        else BuildKnob(col, i - 9);
-
-        editor.Controls.Add(col);
+        if (i <= 5)
+        {
+            bool fresh = keyPanel == null;
+            if (fresh) keyPanel = BuildKey();
+            var slot = app.CurrentPage.Keys[i];
+            if (slot != keySlot) BindKey(slot, i);
+            ShowKeyPage();
+            if (fresh) AddPanel(keyPanel);
+            panel = keyPanel;
+        }
+        else if (!otherPanels.TryGetValue(selected, out panel))
+        {
+            panel = Column();
+            panel.Controls.Add(Title(TitleOf(selected)));
+            if (i <= 8) BuildButton(panel, i - 6);
+            else BuildKnob(panel, i - 9);
+            otherPanels[selected] = panel;
+            AddPanel(panel);
+        }
+        if (panel != shownPanel)
+        {
+            if (shownPanel != null) shownPanel.Visible = false;
+            panel.Visible = true;
+            shownPanel = panel;
+        }
         editor.ResumeLayout();
         editor.AutoScrollPosition = Point.Empty;
     }
+
+    void AddPanel(FlowLayoutPanel panel)
+    {
+        LayoutPause.Begin(panel);   // colouring the parts would lay everything out again for each of them
+        editor.Controls.Add(panel);
+        LayoutPause.End(panel);
+    }
+
+    /// <summary>After the setup or the number of pages changed: fill in or make the editors again when next shown.</summary>
+    void ForgetEditors()
+    {
+        keySlot = null;
+        foreach (var panel in otherPanels.Values)
+        {
+            if (panel == shownPanel) shownPanel = null;
+            panel.Dispose();
+        }
+        otherPanels.Clear();
+    }
+
+    Label Title(string text) => new Label { Text = text, AutoSize = true, Font = new Font(Font.FontFamily, Font.Size + 4, FontStyle.Bold), Margin = new Padding(0, 0, 0, S(2)) };
 
     FlowLayoutPanel Column() => new FlowLayoutPanel
     {
@@ -390,36 +465,56 @@ internal sealed class MainForm : Form
         return g;
     }
 
-    void BuildKey(FlowLayoutPanel col, int idx)
+    FlowLayoutPanel BuildKey()
     {
-        var slot = app.CurrentPage.Keys[idx];
-        col.Controls.Add(Note($"Part of page {app.PageIndex + 1} ({app.CurrentPage.Name}). Each page has its own 6 keys."));
-        var actionEditor = new ActionEditor(app, s);
-        actionEditor.Bind(slot.Action);
-        actionEditor.Changed += (_, __) =>
+        var col = Column();
+        col.Controls.Add(keyTitle = Title(""));
+        col.Controls.Add(keyNote = Note(""));
+        keyAction = new ActionEditor(app, s);
+        keyAction.Changed += (_, __) =>
         {
+            var slot = keySlot;
             if (slot.Icon.Auto || Config.HasOldStarterLook(slot)) slot.Icon = Actions.AutoIcon(slot.Action, slot.Icon);
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             SyncLook(slot);
         };
-        col.Controls.Add(Group("When this key is pressed", actionEditor));
-        col.Controls.Add(Group("How the key looks", BuildLook(slot, idx)));
+        col.Controls.Add(Group("When this key is pressed", keyAction));
+        col.Controls.Add(Group("How the key looks", BuildLook()));
+        return col;
     }
 
-    Control BuildLook(KeySlot slot, int idx)
+    /// <summary>Fills the key editor in for this key.</summary>
+    void BindKey(KeySlot slot, int idx)
+    {
+        keySlot = slot;
+        keyIndex = idx;
+        keyTitle.Text = TitleOf((DeckControl)idx);
+        keyAction.Bind(slot.Action);
+        SyncLook(slot);
+    }
+
+    void ShowKeyPage()
+    {
+        if (keyNote == null) return;
+        int page = app.Cfg.Pages.FindIndex(p => p.Keys.Contains(keySlot));
+        if (page >= 0) keyNote.Text = $"Part of page {page + 1} ({app.Cfg.Pages[page].Name}). Each page has its own 6 keys.";
+    }
+
+    Control BuildLook()
     {
         var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         lookPreview = new PictureBox { Size = new Size(S(96), S(96)), SizeMode = PictureBoxSizeMode.Zoom, Margin = new Padding(0, S(4), S(12), 0) };
 
         var right = Column();
         right.Controls.Add(new Label { Text = "Words on the key (leave empty for none):", AutoSize = true });
-        labelBox = new TextBox { Width = S(210), Text = slot.Icon.Label };
+        labelBox = new TextBox { Width = S(210), };
         labelBox.TextChanged += (_, __) =>
         {
             if (loading) return;
+            var slot = keySlot;
             slot.Icon.Label = labelBox.Text;
             slot.Icon.Auto = false;
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             UpdatePreview(slot);
         };
         right.Controls.Add(labelBox);
@@ -427,23 +522,25 @@ internal sealed class MainForm : Form
         var row1 = Row();
         row1.Controls.Add(MakeButton("Symbol…", () =>
         {
+            var slot = keySlot;
             using var dlg = new SymbolPicker(s);
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
             slot.Icon.Symbol = dlg.Chosen;
             slot.Icon.Image = "";
             slot.Icon.Auto = false;
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             SyncLook(slot);
         }));
-        row1.Controls.Add(MakeButton("Picture…", () => PickPicture(slot, idx)));
+        row1.Controls.Add(MakeButton("Picture…", () => PickPicture(keySlot)));
         programIconButton = MakeButton("Program's icon", () =>
         {
+            var slot = keySlot;
             string name = ProgramIcons.Save(slot.Action.Target);
             if (name.Length == 0) { MessageBox.Show(this, "Couldn't get an icon from that program.", "DeckPad"); return; }
             slot.Icon.Image = name;
             slot.Icon.Symbol = "";
             slot.Icon.Auto = false;
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             SyncLook(slot);
         });
         row1.Controls.Add(programIconButton);
@@ -452,29 +549,29 @@ internal sealed class MainForm : Form
         var row2 = Row();
         row2.Controls.Add(MakeButton("No symbol or picture", () =>
         {
+            var slot = keySlot;
             slot.Icon.Symbol = "";
             slot.Icon.Image = "";
             slot.Icon.Auto = false;
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             SyncLook(slot);
         }));
         row2.Controls.Add(MakeButton("Automatic", () =>
         {
+            var slot = keySlot;
             slot.Icon = Actions.AutoIcon(slot.Action, slot.Icon);
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             SyncLook(slot);
         }));
         right.Controls.Add(row2);
 
         right.Controls.Add(new Label { Text = "Background colour:", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) });
-        AddSwatches(right, Palette, () => Colors.Parse(slot.Icon.Back, Color.Black), hex => { slot.Icon.Back = hex; KeyChanged(idx); UpdatePreview(slot); });
+        AddSwatches(right, Palette, () => Colors.Parse(keySlot.Icon.Back, Color.Black), hex => { keySlot.Icon.Back = hex; KeyChanged(keyIndex); UpdatePreview(keySlot); });
         right.Controls.Add(new Label { Text = "Text colour:", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) });
-        AddSwatches(right, TextPalette, () => Colors.Parse(slot.Icon.Fore, Color.White), hex => { slot.Icon.Fore = hex; KeyChanged(idx); UpdatePreview(slot); });
+        AddSwatches(right, TextPalette, () => Colors.Parse(keySlot.Icon.Fore, Color.White), hex => { keySlot.Icon.Fore = hex; KeyChanged(keyIndex); UpdatePreview(keySlot); });
 
         grid.Controls.Add(lookPreview, 0, 0);
         grid.Controls.Add(right, 1, 0);
-        UpdatePreview(slot);
-        UpdateProgramIconButton(slot);
         return grid;
     }
 
@@ -503,7 +600,7 @@ internal sealed class MainForm : Form
         into.Controls.Add(row);
     }
 
-    void PickPicture(KeySlot slot, int idx)
+    void PickPicture(KeySlot slot)
     {
         using var dlg = new OpenFileDialog { Title = "Choose a picture for this key", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
@@ -513,7 +610,7 @@ internal sealed class MainForm : Form
             slot.Icon.Image = Store.AddImage(dlg.FileName);
             slot.Icon.Symbol = "";
             slot.Icon.Auto = false;
-            KeyChanged(idx);
+            KeyChanged(keyIndex);
             SyncLook(slot);
         }
         catch (Exception ex) { MessageBox.Show(this, "Couldn't use that picture:\n" + ex.Message, "DeckPad"); }
@@ -568,7 +665,7 @@ internal sealed class MainForm : Form
         var knob = app.Cfg.Knobs[k];
         col.Controls.Add(Note("The knob does the same thing on every page. Under each turn, \"Each click\" sets how much one click of the knob does."));
 
-        var presetBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(340) };
+        var presetBox = new PickBox { Width = S(340) };
         foreach (var p in Presets.All) presetBox.Items.Add(p.Name);
         presetBox.Items.Add("Custom (set each part below)");
 

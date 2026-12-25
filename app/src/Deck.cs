@@ -298,11 +298,10 @@ internal sealed class Deck
     public bool KeepAlive() => Send(Crt("CONNECT"));
     public bool ClearAll() => Send(Crt("CLE", 0, 0, 0, 0xFF)) && Refresh();
 
-    /// <summary>Upload one key image (key 1-6). Call Refresh() afterwards to show it.</summary>
-    public bool SetKeyImage(int key, Bitmap art)
+    /// <summary>Upload one key image (key 1-6, from EncodeKey). Call Refresh() afterwards to show it.</summary>
+    public bool SetKeyImage(int key, byte[] jpeg)
     {
         if (!Connected) return false;
-        byte[] jpeg = EncodeKey(art);
         if (!Send(Crt("BAT", 0, 0, (byte)(jpeg.Length >> 8), (byte)jpeg.Length, (byte)key))) return false;
         int chunk = outLen - 1;
         for (int i = 0; i < jpeg.Length; i += chunk)
@@ -325,7 +324,8 @@ internal sealed class Deck
         Lost(gen, "app closed");
     }
 
-    byte[] EncodeKey(Bitmap art)
+    /// <summary>A key picture as this deck wants it.</summary>
+    public byte[] EncodeKey(Bitmap art)
     {
         int px = Model?.KeyPixels ?? 64;
         using var bmp = new Bitmap(px, px, PixelFormat.Format24bppRgb);
