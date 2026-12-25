@@ -21,6 +21,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
 
     readonly Control invoker = new Control();
     readonly NotifyIcon tray;
+    readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly WinTimer tick = new WinTimer { Interval = 1000 };
     readonly WinTimer refreshTimer = new WinTimer { Interval = 150 };
     readonly Osd osd = new Osd();
@@ -42,13 +43,14 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         }
         else Startup.FixPath();
         MicMuted = Mic.IsMuted() ?? false;
+        Theme.Choose(Cfg.DarkMode);
 
-        var menu = new ContextMenuStrip();
         var open = menu.Items.Add("Set up my deck…", null, (_, __) => ShowSettings());
         open.Font = new Font(open.Font, FontStyle.Bold);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit DeckPad", null, (_, __) => Quit());
-        tray = new NotifyIcon { Icon = AppIcon, Text = "DeckPad", Visible = true, ContextMenuStrip = menu };
+        Theme.Menu(menu);
+        tray =new NotifyIcon { Icon = AppIcon, Text = "DeckPad", Visible = true, ContextMenuStrip = menu };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
         if (readFailed)
             tray.ShowBalloonTip(10000, "DeckPad started with a fresh setup",
@@ -61,6 +63,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         refreshTimer.Tick += (_, __) => { refreshTimer.Stop(); RefreshKeys(); };
         SystemEvents.PowerModeChanged += OnPowerChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
+        SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
         Application.ApplicationExit += (_, __) => Shutdown();
 
         TryConnect();
@@ -117,6 +120,26 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     }
 
     void OnSessionEnding(object sender, SessionEndingEventArgs e) => Shutdown();
+
+    // Switching Windows between light and dark arrives as a "General" change.
+    void OnPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General) Post(ApplyTheme);
+    }
+
+    public void SetDarkMode(string choice)
+    {
+        Cfg.DarkMode = choice;
+        saveDue = true;
+        ApplyTheme();
+    }
+
+    void ApplyTheme()
+    {
+        if (!Theme.Choose(Cfg.DarkMode)) return;
+        Theme.Menu(menu);
+        form?.ThemeChanged();
+    }
 
     void OnPowerChanged(object sender, PowerModeChangedEventArgs e)
     {
@@ -311,6 +334,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         if (SaveNow()) Store.CleanIcons(Cfg);
         Deck.SetBrightness(Cfg.Brightness);
         RefreshKeys();
+        ApplyTheme();
         form?.Reload();
     }
 
@@ -338,6 +362,39 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     public void ChangeBrightness(int delta)
     {
         SetBrightness(Cfg.Brightness + delta);
+        BrightnessShown();
+    }
+
+    public void ToggleBrightness(int first, int second)
+    {
+        first = Math.Max(0, Math.Min(100, first));
+        second = Math.Max(0, Math.Min(100, second));
+        int now = Cfg.Brightness;
+        // At one level, the farther one is the other. After the slider or a knob moved it, the farther one is still the
+        // one that makes a press change something. Exactly halfway: the first.
+        SetBrightness(Math.Abs(now - second) > Math.Abs(now - first) ? second : first);
+        BrightnessShown();
+    }
+
+    public void ToggleScreen()
+    {
+        if (Cfg.Brightness > 0)
+        {
+            Cfg.DimmedFrom = Cfg.Brightness;   // remembered in the settings, so "on" also works after a restart
+            SetBrightness(0);
+        }
+        else
+        {
+            // Back on where it was. If that is not known (off from the slider, say), at the usual brightness.
+            int back = Cfg.DimmedFrom > 0 ? Cfg.DimmedFrom : Config.UsualBrightness;
+            Cfg.DimmedFrom = -1;
+            SetBrightness(back);
+        }
+        BrightnessShown();
+    }
+
+    void BrightnessShown()
+    {
         form?.SyncBrightness();
         ShowOsd(Cfg.Brightness == 0 ? "Deck screen off" : $"Deck brightness {Cfg.Brightness}%");
     }

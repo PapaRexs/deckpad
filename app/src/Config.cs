@@ -20,8 +20,15 @@ public sealed class ActionSpec
     public string Args { get; set; } = "";
     /// <summary>Hide the window (for "command").</summary>
     public bool Hidden { get; set; }
-    /// <summary>How much one knob click does (unit in Actions.StepInfo). 0 = the usual amount.</summary>
+    /// <summary>For "app": the next press closes the window this press opened (see OpenedWindows).</summary>
+    public bool SecondPressCloses { get; set; }
+    /// <summary>
+    /// How much one knob click (or brightness press) does, or the first level of a brightness "Toggle". Unit in
+    /// Actions.StepInfo. 0 = the usual amount, -1 = zero (see Actions.Step and Actions.ToggleLevels).
+    /// </summary>
     public int Step { get; set; }
+    /// <summary>The second level of a brightness "Toggle" (see Actions.ToggleLevels). 0 = usual, -1 = zero.</summary>
+    public int Level { get; set; }
 
     public static ActionSpec Of(string type, string target = "") => new ActionSpec { Type = type, Target = target };
     public ActionSpec Clone() => (ActionSpec)MemberwiseClone();
@@ -63,12 +70,17 @@ public sealed class Page
 public sealed class Config
 {
     /// <summary>
-    /// What Brightness means. 3: the slider as BrightnessCurve reads it now. 2: the 2026-12-06 lightness curve.
-    /// 1: the deck's own level.
+    /// What Brightness (and the other brightness levels) mean. 4: the slider as BrightnessCurve reads it now. 3: the
+    /// same, but slider 30-100 ran up to deck level 100. 2: the 2026-12-06 lightness curve. 1: the deck's own level.
     /// </summary>
-    public int Version { get; set; } = 3;
-    public int Brightness { get; set; } = 80;
+    public int Version { get; set; } = 4;
+    public const int UsualBrightness = 80;
+    public int Brightness { get; set; } = UsualBrightness;
+    /// <summary>The brightness before "Toggle, screen on / off" turned the screen off, to turn it back on at. -1 = none.</summary>
+    public int DimmedFrom { get; set; } = -1;
     public bool TrayHintShown { get; set; }
+    /// <summary>DeckPad's own windows: "system" (same as Windows), "on" or "off". See Theme.</summary>
+    public string DarkMode { get; set; } = "system";
     public List<Page> Pages { get; set; } = new List<Page>();
     /// <summary>Plain buttons: left, middle, right. The same on every page.</summary>
     public List<ActionSpec> Buttons { get; set; } = new List<ActionSpec>();
@@ -76,6 +88,9 @@ public sealed class Config
     public List<KnobSlot> Knobs { get; set; } = new List<KnobSlot>();
 
     public IEnumerable<IconSpec> AllIcons() => Pages.SelectMany(p => p.Keys).Select(k => k.Icon);
+
+    IEnumerable<ActionSpec> AllActions() => Pages.SelectMany(p => p.Keys).Select(k => k.Action)
+        .Concat(Buttons).Concat(Knobs.SelectMany(k => new[] { k.Left, k.Right, k.Press }));
 
     public void Normalize()
     {
@@ -108,8 +123,20 @@ public sealed class Config
         // keep the deck as bright as it was
         if (Version < 2) Brightness = BrightnessCurve.FromDeck(Brightness);
         else if (Version < 3) Brightness = BrightnessCurve.FromVersion2(Brightness);
-        if (Version < 3) Version = 3;
+        else if (Version < 4)
+        {
+            Brightness = BrightnessCurve.FromVersion3(Brightness);
+            if (DimmedFrom > 0) DimmedFrom = BrightnessCurve.FromVersion3(DimmedFrom);
+            foreach (var a in AllActions().Where(a => a.Type == "brightness" && a.Target == "toggle"))
+            {
+                if (a.Step > 0) a.Step = BrightnessCurve.FromVersion3(a.Step);
+                if (a.Level > 0) a.Level = BrightnessCurve.FromVersion3(a.Level);
+            }
+        }
+        if (Version < 4) Version = 4;
         Brightness = Math.Max(0, Math.Min(100, Brightness));   // 0 = keys show nothing
+        DimmedFrom = Math.Max(-1, Math.Min(100, DimmedFrom));
+        if (DarkMode != "on" && DarkMode != "off") DarkMode = "system";
     }
 
     static string SafeName(string name)

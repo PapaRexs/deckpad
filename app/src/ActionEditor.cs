@@ -14,18 +14,23 @@ internal sealed class ActionEditor : UserControl
     readonly ComboBox typeBox;
     readonly FlowLayoutPanel body;
     readonly Button tryButton;
-    readonly FlowLayoutPanel stepRow;   // knob turns only: how much one click does
+    readonly bool turn;
+    readonly FlowLayoutPanel stepRow;   // how much one click does (knob turns), or one Brighter / Dimmer press
     readonly NumericUpDown stepBox;
-    readonly Label stepUnit;
+    readonly Label stepLead, stepUnit;
     ActionSpec spec;
     bool loading;
 
     public event EventHandler Changed;
 
-    /// <param name="turn">True for a knob turn: shows "Each click: [n]" for actions that have an amount.</param>
+    /// <param name="turn">
+    /// True for a knob turn: shows "Each click: [n]" for actions that have an amount. Presses show "Each press: [n]"
+    /// for deck brightness only.
+    /// </param>
     public ActionEditor(IActionHost host, float scale, bool turn = false)
     {
         this.host = host;
+        this.turn = turn;
         s = scale;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -53,23 +58,21 @@ internal sealed class ActionEditor : UserControl
         };
         col.Controls.Add(typeBox);
         col.Controls.Add(body);
-        if (turn)
+        stepRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(6), 0, 0), Visible = false };
+        stepBox = new NumberBox { Minimum = 1, Maximum = 20, Value = 1, Width = S(56) };
+        stepLead = new Label { AutoSize = true, Margin = new Padding(0, S(4), S(4), 0) };
+        stepUnit = new Label { AutoSize = true, Margin = new Padding(S(4), S(4), 0, 0) };
+        stepBox.ValueChanged += (_, __) =>
         {
-            stepRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(6), 0, 0) };
-            stepBox = new NumericUpDown { Minimum = 1, Maximum = 20, Value = 1, Width = S(56) };
-            stepUnit = new Label { AutoSize = true, Margin = new Padding(S(4), S(4), 0, 0) };
-            stepBox.ValueChanged += (_, __) =>
-            {
-                if (loading || spec == null) return;
-                spec.Step = (int)stepBox.Value;
-                ShowStepUnit();
-                Fire();
-            };
-            stepRow.Controls.Add(new Label { Text = "Each click:", AutoSize = true, Margin = new Padding(0, S(4), S(4), 0) });
-            stepRow.Controls.Add(stepBox);
-            stepRow.Controls.Add(stepUnit);
-            col.Controls.Add(stepRow);
-        }
+            if (loading || spec == null) return;
+            Actions.SetStep(spec, (int)stepBox.Value);
+            ShowStepUnit();
+            Fire();
+        };
+        stepRow.Controls.Add(stepLead);
+        stepRow.Controls.Add(stepBox);
+        stepRow.Controls.Add(stepUnit);
+        col.Controls.Add(stepRow);
         col.Controls.Add(tryButton);
         Controls.Add(col);
     }
@@ -77,15 +80,18 @@ internal sealed class ActionEditor : UserControl
     /// <summary>Shows the bound action's click amount again (after it was changed from outside).</summary>
     public void UpdateStep()
     {
-        if (stepRow == null || spec == null) return;
+        if (spec == null) return;
         var info = Actions.StepInfo(spec);
-        stepRow.Visible = info != null;
-        if (info == null) return;
+        bool show = info != null && (turn || spec.Type == "brightness");
+        stepRow.Visible = show;
+        if (!show) return;
         bool was = loading;
         loading = true;
+        stepBox.Minimum = info.Value.Min;
         stepBox.Maximum = info.Value.Max;
         stepBox.Value = Actions.Step(spec);
         loading = was;
+        stepLead.Text = turn ? "Each click:" : "Each press:";
         ShowStepUnit();
     }
 
@@ -96,7 +102,12 @@ internal sealed class ActionEditor : UserControl
     }
 
     int S(float v) => (int)Math.Round(v * s);
-    void Fire() { if (!loading) Changed?.Invoke(this, EventArgs.Empty); }
+    void Fire()
+    {
+        if (loading) return;
+        if (spec != null) OpenedWindows.Forget(spec);   // a changed action no longer closes what the old one opened
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 
     public void Bind(ActionSpec a)
     {
@@ -116,6 +127,7 @@ internal sealed class ActionEditor : UserControl
         spec.Type = id;
         spec.Args = "";
         spec.Hidden = false;
+        spec.SecondPressCloses = false;
         spec.Step = 0;
         spec.Target = id switch { "system" => "playpause", "page" => "next", "scroll" => "down", "brightness" => "up", _ => "" };
         BuildBody();
@@ -136,6 +148,13 @@ internal sealed class ActionEditor : UserControl
                 body.Controls.Add(PathRow(spec.Target, v => spec.Target = v, BrowseProgram));
                 body.Controls.Add(Caption("Extra options for the program (optional):"));
                 body.Controls.Add(Field(spec.Args, v => spec.Args = v));
+                if (!turn)
+                {
+                    var again = new CheckBox { Text = "Second press closes it", AutoSize = true, Checked = spec.SecondPressCloses, Margin = new Padding(0, S(8), 0, 0) };
+                    again.CheckedChanged += (_, __) => { spec.SecondPressCloses = again.Checked; Fire(); };
+                    body.Controls.Add(again);
+                    body.Controls.Add(Caption("Closes the window the first press opened, as its X button would. A program that was already open is left alone.", gray: true));
+                }
                 break;
             case "folder":
                 body.Controls.Add(Caption("Folder:"));
@@ -158,7 +177,7 @@ internal sealed class ActionEditor : UserControl
             case "system": body.Controls.Add(Choice(Actions.SystemOptions)); break;
             case "page": body.Controls.Add(Choice(Actions.PageOptions(host.PageCount).ToArray())); break;
             case "scroll": body.Controls.Add(Choice(Actions.ScrollOptions)); break;
-            case "brightness": body.Controls.Add(Choice(Actions.BrightnessOptions)); break;
+            case "brightness": BrightnessBody(); break;
             case "command":
                 body.Controls.Add(Caption("Command (runs in Command Prompt):"));
                 body.Controls.Add(Field(spec.Target, v => spec.Target = v));
@@ -172,16 +191,19 @@ internal sealed class ActionEditor : UserControl
         body.ResumeLayout();
     }
 
-    Label Caption(string text, bool gray = false) => new Label
+    Label Caption(string text, bool gray = false)
     {
-        Text = text, AutoSize = true, MaximumSize = new Size(S(330), 0), Margin = new Padding(0, S(4), 0, S(2)),
-        ForeColor = gray ? SystemColors.GrayText : SystemColors.ControlText,
-    };
+        var label = new Label { Text = text, AutoSize = true, MaximumSize = new Size(S(330), 0), Margin = new Padding(0, S(4), 0, S(2)) };
+        return gray ? Theme.AsHelp(label) : label;
+    }
 
     TextBox Field(string value, Action<string> set, bool multiline = false)
     {
-        var box = new TextBox { Text = value ?? "", Width = S(320), Multiline = multiline, Height = multiline ? S(70) : 0, ScrollBars = multiline ? ScrollBars.Vertical : ScrollBars.None };
-        if (multiline) box.AcceptsReturn = true;
+        TextBox box = multiline
+            ? new LinesBox { Multiline = true, Height = S(70), ScrollBars = ScrollBars.Vertical, AcceptsReturn = true }
+            : new TextBox();
+        box.Text = value ?? "";
+        box.Width = S(320);
         box.TextChanged += (_, __) => { set(box.Text); Fire(); };
         return box;
     }
@@ -214,6 +236,102 @@ internal sealed class ActionEditor : UserControl
         };
         return box;
     }
+
+    /// <summary>
+    /// Brighter, Dimmer or Toggle. Under Toggle: between two levels ("Between [10] % and [80] %") or screen on / off.
+    /// All parts are made once and shown or hidden, so nothing is thrown away while one of its own events runs.
+    /// </summary>
+    void BrightnessBody()
+    {
+        var options = Actions.BrightnessOptions;
+        if (!Actions.IsToggle(spec.Target) && spec.Target != "down") spec.Target = "up";
+        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(320) };
+        foreach (var o in options) box.Items.Add(o.Name);
+        box.SelectedIndex = Actions.IsToggle(spec.Target) ? 2 : spec.Target == "down" ? 1 : 0;
+
+        var modes = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(S(2), S(4), 0, 0),
+        };
+        var between = new RadioButton { Text = Actions.ToggleModes[0].Name, AutoSize = true, Margin = new Padding(0, 0, 0, S(2)) };
+        var onOff = new RadioButton { Text = Actions.ToggleModes[1].Name, AutoSize = true, Margin = Padding.Empty };
+        var levels = LevelsRow();
+        var levelsNote = Caption("Each press goes to the other level. 0 % turns the screen off.", gray: true);
+        var offNote = Caption("Turns the deck screen off, then back on at the brightness it had.", gray: true);
+        modes.Controls.AddRange(new Control[] { between, onOff, levels, levelsNote, offNote });
+
+        void ShowMode()
+        {
+            modes.Visible = Actions.IsToggle(spec.Target);
+            if (spec.Target == "toggle") between.Checked = true;
+            if (spec.Target == "onoff") onOff.Checked = true;
+            levels.Visible = levelsNote.Visible = spec.Target == "toggle";
+            offNote.Visible = spec.Target == "onoff";
+            UpdateStep();   // "Each press" for Brighter and Dimmer only
+        }
+        void Pick(string target)
+        {
+            if (spec.Target == target) return;
+            spec.Target = target;
+            ShowMode();
+            Fire();
+        }
+
+        box.SelectedIndexChanged += (_, __) =>
+        {
+            string id = options[box.SelectedIndex].Id;
+            if (id == "toggle" && Actions.IsToggle(spec.Target)) return;
+            spec.Step = 0;   // an amount and a level mean different things: start from the usual one
+            spec.Level = 0;
+            ShowLevels(levels);
+            Pick(id);        // a new Toggle starts as "between two levels"
+        };
+        between.CheckedChanged += (_, __) => { if (between.Checked) Pick("toggle"); };
+        onOff.CheckedChanged += (_, __) => { if (onOff.Checked) Pick("onoff"); };
+
+        body.Controls.Add(box);
+        body.Controls.Add(modes);
+        ShowMode();
+    }
+
+    /// <summary>"Between [first] % and [second] %" for "Toggle, between two levels".</summary>
+    Control LevelsRow()
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(6), 0, 0) };
+        var first = new NumberBox { Minimum = 0, Maximum = 100, Width = S(56) };
+        var second = new NumberBox { Minimum = 0, Maximum = 100, Width = S(56) };
+        void Save(object _, EventArgs __)
+        {
+            if (loading || spec == null) return;
+            Actions.SetToggleLevels(spec, (int)first.Value, (int)second.Value);
+            Fire();
+        }
+        first.ValueChanged += Save;
+        second.ValueChanged += Save;
+        row.Controls.Add(Words("Between", left: 0));
+        row.Controls.Add(first);
+        row.Controls.Add(Words("% and"));
+        row.Controls.Add(second);
+        row.Controls.Add(Words("%"));
+        ShowLevels(row);
+        return row;
+    }
+
+    /// <summary>Puts the bound action's two toggle levels in the row's two number boxes.</summary>
+    void ShowLevels(Control row)
+    {
+        var boxes = row.Controls.OfType<NumericUpDown>().ToArray();
+        var (first, second) = Actions.ToggleLevels(spec);
+        bool was = loading;
+        loading = true;
+        boxes[0].Value = first;
+        boxes[1].Value = second;
+        loading = was;
+    }
+
+    Label Words(string text, int left = -1) =>
+        new Label { Text = text, AutoSize = true, Margin = new Padding(left < 0 ? S(4) : left, S(4), S(4), 0) };
 
     Control HotkeyRow()
     {
@@ -282,7 +400,7 @@ internal sealed class HotkeyBox : TextBox
     {
         ReadOnly = true;
         ShortcutsEnabled = false;
-        BackColor = SystemColors.Window;
+        Theme.AsTyping(this);
         Cursor = Cursors.Hand;
     }
 

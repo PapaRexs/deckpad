@@ -16,6 +16,10 @@ internal interface IActionHost
     int PageCount { get; }
     void ChangePage(string how, int count = 1);
     void ChangeBrightness(int delta);
+    /// <summary>"Toggle, between two levels": go to whichever of the two is farther from the brightness now.</summary>
+    void ToggleBrightness(int first, int second);
+    /// <summary>"Toggle, screen on / off": turn the screen off, or back on at the brightness it had.</summary>
+    void ToggleScreen();
     void ShowOsd(string text);
     void MicStateChanged(bool muted);
 }
@@ -48,7 +52,28 @@ internal static class Actions
         { ("up", "Scroll up"), ("down", "Scroll down"), ("left", "Scroll left"), ("right", "Scroll right") };
 
     public static readonly (string Id, string Name)[] BrightnessOptions =
-        { ("up", "Brighter"), ("down", "Dimmer") };
+        { ("up", "Brighter"), ("down", "Dimmer"), ("toggle", "Toggle") };
+
+    /// <summary>The two kinds of "Toggle". Each is its own option (Target); the editor shows both under "Toggle".</summary>
+    public static readonly (string Id, string Name)[] ToggleModes =
+        { ("toggle", "Between two levels"), ("onoff", "Screen on / off") };
+
+    public static bool IsToggle(string target) => target is "toggle" or "onoff";
+
+    /// <summary>
+    /// The two levels of "Toggle, between two levels", as shown: Step, then Level. Saved like an amount: 0 = the usual
+    /// level (10 and 80), -1 = zero (screen off).
+    /// </summary>
+    public static (int First, int Second) ToggleLevels(ActionSpec a) =>
+        (LevelOf(a.Step, 10), LevelOf(a.Level, Config.UsualBrightness));
+
+    static int LevelOf(int saved, int usual) => saved < 0 ? 0 : saved == 0 ? usual : Math.Min(saved, 100);
+
+    public static void SetToggleLevels(ActionSpec a, int first, int second)
+    {
+        a.Step = Saved(first);
+        a.Level = Saved(second);
+    }
 
     public static List<(string Id, string Name)> PageOptions(int pageCount)
     {
@@ -61,34 +86,45 @@ internal static class Actions
         options.FirstOrDefault(o => o.Id == id).Name ?? "";
 
     /// <summary>
-    /// For actions a knob click can do more or less of: the unit shown after the number, the largest number, and
-    /// the usual amount (what one click did before this was settable). Null for actions that only make sense once.
+    /// For actions one knob click (and, for deck brightness, one press) can do more or less of: the unit shown after
+    /// the number, the smallest and largest number, and the usual amount (what one click did before this was
+    /// settable). Null for actions that only make sense once, and for "Toggle" (its levels: ToggleLevels).
     /// </summary>
-    public static (string Unit, int Max, int Usual)? StepInfo(ActionSpec a)
+    public static (string Unit, int Min, int Max, int Usual)? StepInfo(ActionSpec a)
     {
         if (a == null) return null;
         string t = (a.Target ?? "").Trim();
         switch (a.Type)
         {
-            case "system" when t is "volup" or "voldown": return ("% volume", 20, 2);
-            case "system" when t is "next" or "prev": return (Plural(a.Step, "track"), 10, 1);
-            case "brightness": return ("% deck brightness", 50, 10);
-            case "scroll": return (Plural(a.Step, "mouse-wheel notch", "mouse-wheel notches"), 10, 1);
-            case "page" when t is "next" or "prev": return (Plural(a.Step, "page"), 10, 1);
-            case "hotkey": return (a.Step > 1 ? "times" : "time", 10, 1);
+            case "system" when t is "volup" or "voldown": return ("% volume", 1, 20, 2);
+            case "system" when t is "next" or "prev": return (Plural(a.Step, "track"), 1, 10, 1);
+            case "brightness" when IsToggle(t): return null;
+            case "brightness": return ("% deck brightness", 1, 50, 10);
+            case "scroll": return (Plural(a.Step, "mouse-wheel notch", "mouse-wheel notches"), 1, 10, 1);
+            case "page" when t is "next" or "prev": return (Plural(a.Step, "page"), 1, 10, 1);
+            case "hotkey": return (a.Step > 1 ? "times" : "time", 1, 10, 1);
             default: return null;
         }
     }
 
     static string Plural(int step, string one, string many = null) => step > 1 ? many ?? one + "s" : one;
 
-    /// <summary>How much one click of this action does (1 for actions that have no amount).</summary>
+    /// <summary>
+    /// How much one click of this action does (1 for actions that have no amount). Saved as ActionSpec.Step:
+    /// 0 = the usual amount, -1 = zero (only a "Toggle" level can be zero: screen off; see ToggleLevels).
+    /// </summary>
     public static int Step(ActionSpec a)
     {
         var info = StepInfo(a);
         if (info == null) return 1;
-        return a.Step > 0 ? Math.Min(a.Step, info.Value.Max) : info.Value.Usual;
+        if (a.Step < 0) return info.Value.Min;
+        return a.Step > 0 ? Math.Max(info.Value.Min, Math.Min(a.Step, info.Value.Max)) : info.Value.Usual;
     }
+
+    /// <summary>Saves a number from the amount box (see Step).</summary>
+    public static void SetStep(ActionSpec a, int value) => a.Step = Saved(value);
+
+    static int Saved(int value) => value <= 0 ? -1 : value;
 
     // ---- Running -------------------------------------------------------------
 
@@ -98,7 +134,7 @@ internal static class Actions
         string t = (a.Target ?? "").Trim();
         switch (a.Type)
         {
-            case "app": if (t.Length > 0) Open(t, a.Args); break;
+            case "app": if (t.Length > 0) OpenApp(a, t, host); break;
             case "folder": if (t.Length > 0) Open(t, null); break;
             case "website": if (t.Length > 0) Open(Url(t), null); break;
             case "hotkey": for (int i = 0; i < Step(a); i++) Hotkey.Send(t); break;
@@ -106,6 +142,8 @@ internal static class Actions
             case "system": RunSystem(t, host, Step(a)); break;
             case "page": host.ChangePage(t, Step(a)); break;
             case "scroll": Scroll(t, Step(a)); break;
+            case "brightness" when t == "toggle": host.ToggleBrightness(ToggleLevels(a).First, ToggleLevels(a).Second); break;
+            case "brightness" when t == "onoff": host.ToggleScreen(); break;
             case "brightness": host.ChangeBrightness(t == "down" ? -Step(a) : Step(a)); break;
             case "command": if (t.Length > 0) RunCommand(t, a.Hidden); break;
         }
@@ -114,7 +152,18 @@ internal static class Actions
     public static string Url(string t) =>
         t.Contains("://") || t.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? t : "https://" + t;
 
-    static void Open(string target, string args)
+    /// <summary>Opens the program or file, or, with "Second press closes it", closes the window the last press opened.</summary>
+    static void OpenApp(ActionSpec a, string target, IActionHost host)
+    {
+        if (!a.SecondPressCloses) { OpenedWindows.Forget(a); Open(target, a.Args); return; }
+        if (OpenedWindows.CloseIfOpen(a, host)) return;
+        OpenedWindows.WatchFor(a);
+        try { OpenedWindows.Started(a, Open(target, a.Args)); }
+        catch { OpenedWindows.Forget(a); throw; }   // nothing opened: don't pick up some other new window
+    }
+
+    /// <summary>Opens it. Returns the process Windows started for it, or 0 (none, or an open program was used).</summary>
+    static int Open(string target, string args)
     {
         var psi = new ProcessStartInfo(Environment.ExpandEnvironmentVariables(target)) { UseShellExecute = true };
         if (!string.IsNullOrWhiteSpace(args)) psi.Arguments = args;
@@ -123,7 +172,8 @@ internal static class Actions
             if (File.Exists(psi.FileName)) psi.WorkingDirectory = Path.GetDirectoryName(psi.FileName);
         }
         catch { }
-        Process.Start(psi)?.Dispose();
+        using var p = Process.Start(psi);
+        try { return p?.Id ?? 0; } catch { return 0; }
     }
 
     static void RunCommand(string command, bool hidden)
@@ -214,7 +264,7 @@ internal static class Actions
             case "system": return OptionName(SystemOptions, t);
             case "page": return t == "next" ? "Next page" : t == "prev" ? "Previous page" : "Page " + t;
             case "scroll": return OptionName(ScrollOptions, t);
-            case "brightness": return t == "down" ? "Dimmer" : "Brighter";
+            case "brightness": return t switch { "toggle" => "Toggle", "onoff" => "Screen on/off", "down" => "Dimmer", _ => "Brighter" };
             case "command": return "Command";
             default: return "Nothing";
         }
@@ -296,7 +346,7 @@ internal static class Actions
                 icon.Label = t == "next" ? "Next page" : t == "prev" ? "Prev page" : "Page " + t;
                 break;
             case "scroll": icon.Symbol = t switch { "up" => "Up", "down" => "Down", "left" => "Back", _ => "Forward" }; icon.Label = "Scroll"; break;
-            case "brightness": icon.Symbol = "Brightness"; icon.Label = t == "down" ? "Dimmer" : "Brighter"; break;
+            case "brightness": icon.Symbol = "Brightness"; icon.Label = t switch { "toggle" => "Toggle", "onoff" => "On / off", "down" => "Dimmer", _ => "Brighter" }; break;
             case "command": icon.Symbol = "Command"; icon.Label = "Command"; break;
         }
         return icon;

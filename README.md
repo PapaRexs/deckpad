@@ -11,6 +11,10 @@ double-click and everything is plain language.
 - Knob turns: "Each click" sets how much one click does (volume %, brightness %, scroll notches,
   pages, tracks, shortcut repeats), separately for each direction
 - Deck brightness from off to full; below the deck's dimmest level the key pictures are drawn darker
+- Brightness on a button or knob press: brighter or dimmer by a set amount, or Toggle, either between
+  two levels you pick or the screen off and back on
+- Open a program: optionally a second press closes the window the first press opened
+- Dark mode for the settings window and tray menu: same as Windows (the default), on or off
 - Installs per user on first run (Start menu, Settings > Apps, start with Windows), no admin rights
 - One small exe (about 150 KB), uses only what ships with Windows (.NET Framework 4.8)
 

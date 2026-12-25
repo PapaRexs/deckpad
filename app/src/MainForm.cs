@@ -29,6 +29,7 @@ internal sealed class MainForm : Form
     readonly Button prevButton, nextButton, deleteButton;
     readonly TrackBar brightness;
     readonly CheckBox startup;
+    readonly ComboBox darkMode;
     readonly Dictionary<int, Bitmap> previews = new Dictionary<int, Bitmap>();
     DeckControl selected = DeckControl.Key1;
     bool loading;
@@ -49,7 +50,7 @@ internal sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(S(1000), S(640));
         MinimumSize = new Size(S(900), S(560));
-        BackColor = SystemColors.Window;
+        Theme.AsPage(this);
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -67,6 +68,22 @@ internal sealed class MainForm : Form
         addButton.Margin = new Padding(S(18), S(3), S(3), S(3));
         top.Controls.AddRange(new Control[] { prevButton, pageLabel, nextButton, addButton, renameButton, deleteButton });
 
+        // Dark mode, at the right end of the same row.
+        var look = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, WrapContents = false, Padding = new Padding(0, S(8), S(10), S(2)) };
+        var darkLabel = new Label { Text = "Dark mode:", AutoSize = true, Margin = new Padding(0, S(7), 0, 0) };
+        darkMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(130), Margin = new Padding(S(4), S(3), 0, 0) };
+        foreach (var c in Theme.Choices) darkMode.Items.Add(c.Name);
+        darkMode.SelectedIndexChanged += (_, __) =>
+        {
+            if (!loading && darkMode.SelectedIndex >= 0) app.SetDarkMode(Theme.Choices[darkMode.SelectedIndex].Id);
+        };
+        look.Controls.AddRange(new Control[] { darkLabel, darkMode });
+        var header = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.Controls.Add(top, 0, 0);
+        header.Controls.Add(look, 1, 0);
+
         // ---- Middle: deck picture + editor ----
         var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -77,20 +94,20 @@ internal sealed class MainForm : Form
         view = new DeckView(s) { KeyArt = KeyArt, Caption = CaptionFor };
         view.ControlClicked += c => Select(c, fromDeck: false);
         left.Controls.Add(view);
-        left.Controls.Add(new Label
+        left.Controls.Add(Theme.AsHelp(new Label
         {
-            AutoSize = true, MaximumSize = new Size(S(470), 0), ForeColor = SystemColors.GrayText, Margin = new Padding(S(4), S(8), 0, 0),
+            AutoSize = true, MaximumSize = new Size(S(470), 0), Margin = new Padding(S(4), S(8), 0, 0),
             Text = "Click a key, button or knob in the picture to change what it does.\r\n" +
                    "Pressing a button on the deck lights it up in this picture.\r\n" +
                    "Changes are saved straight away.",
-        });
+        }));
 
         editor = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(S(6), S(4), S(10), S(10)) };
         middle.Controls.Add(left, 0, 0);
         middle.Controls.Add(editor, 1, 0);
 
         // ---- Bottom: status and general settings ----
-        var bottom = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, BackColor = Color.FromArgb(243, 243, 243), Padding = new Padding(S(10), S(6), S(10), S(6)) };
+        var bottom = Theme.AsBar(new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(S(10), S(6), S(10), S(6)) });
         statusLabel = new Label { AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, S(8), S(20), 0) };
         var brightLabel = new Label { Text = "Deck brightness:", AutoSize = true, Margin = new Padding(0, S(8), 0, 0) };
         brightness = new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, SmallChange = 10, LargeChange = 10, Width = S(120), AutoSize = false, Height = S(32), TickStyle = TickStyle.None };
@@ -112,11 +129,12 @@ internal sealed class MainForm : Form
             MakeButton("Save a copy…", ExportSetup), MakeButton("Load a copy…", ImportSetup), MakeButton("Help", ShowHelp),
         });
 
-        root.Controls.Add(top, 0, 0);
+        root.Controls.Add(header, 0, 0);
         root.Controls.Add(middle, 0, 1);
         root.Controls.Add(bottom, 0, 2);
         Controls.Add(root);
 
+        Theme.Follow(this);   // also colours everything added later, such as the editor on the right
         Reload();
     }
 
@@ -135,6 +153,7 @@ internal sealed class MainForm : Form
     {
         ClearPreviews();
         SyncBrightness();
+        SyncDarkMode();
         UpdatePageBar();
         UpdateStatus();
         view.Selected = selected;
@@ -168,18 +187,41 @@ internal sealed class MainForm : Form
 
     void ShowBrightnessValue() => brightValue.Text = brightness.Value == 0 ? "Off" : brightness.Value + "%";
 
+    void SyncDarkMode()
+    {
+        loading = true;
+        int i = Array.FindIndex(Theme.Choices, c => c.Id == app.Cfg.DarkMode);
+        darkMode.SelectedIndex = i < 0 ? 0 : i;
+        loading = false;
+    }
+
+    /// <summary>Light and dark were switched (by the setting here or by Windows).</summary>
+    public void ThemeChanged()
+    {
+        SuspendLayout();
+        Theme.Apply(this);
+        UpdateStatus();
+        ResumeLayout();
+        Invalidate(true);
+        foreach (var picker in OwnedForms.OfType<SymbolPicker>())   // open while Windows switched
+        {
+            Theme.Apply(picker);
+            picker.Invalidate(true);
+        }
+    }
+
     public void UpdateStatus()
     {
         if (app.Deck.Connected)
         {
             var m = app.Deck.Model;
             statusLabel.Text = "● Deck connected" + (m != null ? ": " + m.Name + (m.Tested ? "" : " (not tested with DeckPad)") : "");
-            statusLabel.ForeColor = Color.FromArgb(46, 125, 50);
+            statusLabel.ForeColor = Theme.Good;
         }
         else
         {
             statusLabel.Text = "● Deck not found. Plug it in; DeckPad keeps looking.";
-            statusLabel.ForeColor = Color.FromArgb(191, 54, 12);
+            statusLabel.ForeColor = Theme.Bad;
         }
     }
 
@@ -329,11 +371,11 @@ internal sealed class MainForm : Form
 
     FlowLayoutPanel Row() => new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, S(2), 0, S(2)) };
 
-    Label Note(string text) => new Label { Text = text, AutoSize = true, MaximumSize = new Size(S(400), 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, S(4)) };
+    Label Note(string text) => Theme.AsHelp(new Label { Text = text, AutoSize = true, MaximumSize = new Size(S(400), 0), Margin = new Padding(0, 0, 0, S(4)) });
 
     GroupBox Group(string title, Control content)
     {
-        var g = new GroupBox
+        var g = new TitledBox
         {
             Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(S(390), 0),
             Padding = new Padding(S(8), S(4), S(10), S(10)), Margin = new Padding(0, S(6), 0, S(4)),
@@ -438,11 +480,11 @@ internal sealed class MainForm : Form
         foreach (var hex in palette)
         {
             if (row.Controls.Count == 5) { into.Controls.Add(row); row = Row(); }
-            var sw = new Button
+            var sw = Theme.AsOwn(new Button
             {
                 Size = new Size(S(24), S(24)), FlatStyle = FlatStyle.Flat, BackColor = Colors.Parse(hex, Color.Black),
                 Margin = new Padding(0, 0, S(3), 0), Cursor = Cursors.Hand,
-            };
+            });
             sw.FlatAppearance.BorderColor = Color.FromArgb(160, 160, 160);
             sw.Click += (_, __) => pick(hex);
             row.Controls.Add(sw);
@@ -630,16 +672,18 @@ internal sealed class SymbolPicker : Form
         var tips = new ToolTip();
         foreach (var (name, glyph) in Symbols.All)
         {
-            var b = new Button
+            var b = Theme.AsOwn(new Button
             {
                 Text = glyph.ToString(), Font = glyphFont, Size = new Size((int)(64 * s), (int)(64 * s)), Margin = new Padding((int)(3 * s)),
                 FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40, 40, 42), ForeColor = Color.White, Cursor = Cursors.Hand,
-            };
+            });
+            if (Theme.Dark) b.FlatAppearance.BorderColor = Color.FromArgb(64, 64, 68);   // white frames are loud on a dark window
             tips.SetToolTip(b, name);
             b.Click += (_, __) => { Chosen = name; DialogResult = DialogResult.OK; };
             flow.Controls.Add(b);
         }
         Controls.Add(flow);
+        Theme.Follow(this);
     }
 
     protected override void Dispose(bool disposing)

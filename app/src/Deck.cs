@@ -363,15 +363,18 @@ internal sealed class Deck
 /// Turns the brightness slider (0-100) into what the deck gets: its own light level (LIG, whole numbers 0-100) and how
 /// much light the key pictures give off (they are drawn darker).
 /// The deck's level 1 is its dimmest and is still too bright for a dark room, and its levels 1 to 11 look the same
-/// (the General, 2026-12-07: "I see no diffenence in brightness between 10% and 40%", which were levels 1 and 11). So:
+/// (the General, 2026-12-07: "I see no diffenence in brightness between 10% and 40%", which were levels 1 and 11).
+/// Its levels 62 to 100 look the same too (the General, 2026-12-10: "brightness level 70-100 look the same", which were
+/// levels 62, 75, 87 and 100). So:
 ///   0       off: level 0 and black pictures.
 ///   1-29    level 1, pictures from very dark up to full, in even-looking steps (CIE lightness 10 to 100).
-///   30-100  full pictures, level 11 up to 100 in equal steps.
+///   30-100  full pictures, level 11 up to 62 in equal steps.
 /// </summary>
 internal static class BrightnessCurve
 {
     const int PictureTop = 30;   // the first slider step with full pictures
     const int BaseLevel = 11;    // the deck's level at that step; levels below it look like level 1
+    const int TopLevel = 62;     // the deck's level at slider 100; levels above it look like level 62
     const double DarkestLightness = 10;   // CIE lightness of the pictures at slider 1 (100 = full): about 1% of the light
 
     public static int ToDeck(int percent)
@@ -379,7 +382,7 @@ internal static class BrightnessCurve
         if (percent <= 0) return 0;
         if (percent < PictureTop) return 1;
         double t = (Math.Min(100, percent) - PictureTop) / (double)(100 - PictureTop);
-        return (int)Math.Round(BaseLevel + t * (100 - BaseLevel), MidpointRounding.AwayFromZero);
+        return (int)Math.Round(BaseLevel + t * (TopLevel - BaseLevel), MidpointRounding.AwayFromZero);
     }
 
     /// <summary>How much of their light the key pictures keep: 0 when off, below 1 at slider 1-29, else 1.</summary>
@@ -399,8 +402,19 @@ internal static class BrightnessCurve
     {
         if (level <= 0) return 0;
         if (level <= BaseLevel) return PictureTop;
-        double t = (Math.Min(100, level) - BaseLevel) / (double)(100 - BaseLevel);
+        double t = (Math.Min(TopLevel, level) - BaseLevel) / (double)(TopLevel - BaseLevel);
         return (int)Math.Round(PictureTop + t * (100 - PictureTop), MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
+    /// For settings saved before 2026-12-10 (setup version 3, when slider 30-100 ran up to level 100): the slider step
+    /// with the same deck level. Below slider 30 nothing changed.
+    /// </summary>
+    public static int FromVersion3(int old)
+    {
+        if (old < PictureTop) return old;
+        double t = (Math.Min(100, old) - PictureTop) / (double)(100 - PictureTop);
+        return FromDeck((int)Math.Round(BaseLevel + t * (100 - BaseLevel), MidpointRounding.AwayFromZero));
     }
 
     /// <summary>For settings saved with the 2026-12-06 curve (setup version 2): the slider step that looks the same.</summary>

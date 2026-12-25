@@ -15,6 +15,7 @@ internal sealed class WheelGuard : IMessageFilter
     {
         if (m.Msg != WM_MOUSEWHEEL && m.Msg != WM_MOUSEHWHEEL) return false;
         var c = Control.FromChildHandle(m.HWnd);
+        if (c?.Parent is UpDownBase) c = c.Parent;   // a number box's text part and arrows are windows of their own
         bool guarded = (c is ComboBox box && !box.DroppedDown) || c is TrackBar || c is NumericUpDown;
         if (!guarded) return false;
 
