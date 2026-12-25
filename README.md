@@ -1,8 +1,31 @@
 # DeckPad
 
-A small Windows app for setting up a VSD Stream Dock N3 (Mirabox N3 family, USB ID `5548:1001`)
-without the vendor's 800 MB software. It is meant to be given away with the deck, so setup is a
-double-click and everything is plain language.
+A small Windows app for setting up a VSD Stream Dock N3 without the vendor's software. Click a key,
+button or knob in the picture of your deck and choose what it does.
+
+## Install
+
+1. **[Download DeckPad.exe](https://github.com/PapaRexs/deckpad/releases/latest/download/DeckPad.exe)**
+2. Plug in the deck and double-click the file. DeckPad installs itself and opens.
+
+That's all. No admin rights, and nothing else to install. It starts with Windows, and you can open it
+from the Start menu at any time.
+
+**If Windows or your browser warns you:** DeckPad isn't signed with a paid certificate, so you may see
+"Windows protected your PC". Click **More info**, then **Run anyway**. If the browser holds the download
+back, choose **Keep**.
+
+**Update:** download it again and double-click it. Your setup is kept.
+
+**Remove:** Settings > Apps > DeckPad > Uninstall.
+
+**Needs:** Windows 10 or 11 and a VSD Stream Dock N3 (USB ID `5548:1001`). Similar decks (Mirabox N3,
+Ajazz AKP03 and others of that family) are recognised but untested. Close the "VSD Craft" software first
+if you have it: only one program can run the deck.
+
+**Something not working?** See [Read me first.txt](dist/DeckPad/Read%20me%20first.txt), or click **Help** in DeckPad.
+
+## What it does
 
 - 6 screen keys, with as many pages as you like: a picture or symbol, a label and colours per key
 - 3 buttons and 3 knobs (big knob on top, two small ones below): turn left, turn right, press
@@ -15,12 +38,11 @@ double-click and everything is plain language.
   two levels you pick or the screen off and back on
 - Open a program: optionally a second press closes the window the first press opened
 - Dark mode for the settings window and tray menu: same as Windows (the default), on or off
-- Installs per user on first run (Start menu, Settings > Apps, start with Windows), no admin rights
-- One small exe (about 150 KB), uses only what ships with Windows (.NET Framework 4.8)
+- One small exe (about 180 KB), uses only what ships with Windows (.NET Framework 4.8)
 
 Settings live in `%APPDATA%\DeckPad\` (`config.json`, a backup copy, `log.txt`, `icons\`).
 
-## Layout
+## Source layout
 
 | Path | What it is |
 |---|---|
@@ -49,7 +71,8 @@ sh app/build.sh        # makes app/bin/DeckPad.exe
 
 Run it with `--no-install` to test without installing, or `--tray` to start in the notification area.
 
-To make the gift package, copy `app/bin/DeckPad.exe` into `dist/DeckPad/` and zip that folder.
+To hand it out with a deck, copy `app/bin/DeckPad.exe` into `dist/DeckPad/` and zip that folder. A setup saved with
+"Save a copy…" (`.deckpad`) placed next to the exe is loaded on the first start.
 
 ## Talking to the deck
 

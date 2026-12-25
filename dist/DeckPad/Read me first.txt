@@ -60,8 +60,9 @@ IF SOMETHING ISN'T WORKING
 
 GETTING A NEWER VERSION
 
-Double-click the new DeckPad.exe. It replaces the old one and keeps your
-setup.
+Download DeckPad.exe from
+https://github.com/PapaRexs/deckpad/releases/latest
+and double-click it. It replaces the old one and keeps your setup.
 
 
 REMOVING DECKPAD

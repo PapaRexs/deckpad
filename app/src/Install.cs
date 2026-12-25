@@ -46,12 +46,16 @@ internal static class Install
         }
     }
 
-    /// <summary>A copy that was just closed can hold its file for a moment longer, so this keeps trying for 5 seconds.</summary>
+    /// <summary>
+    /// Writes the file anew, as an installer does. File.Copy would also copy the "downloaded from the internet" mark,
+    /// and Windows could then ask again at sign-in or from the Start menu, although the user already chose to run it.
+    /// A copy that was just closed can hold its file for a moment longer, so this keeps trying for 5 seconds.
+    /// </summary>
     static void CopyExe()
     {
         for (int tries = 0; ; tries++)
         {
-            try { File.Copy(Here, ExePath, true); return; }
+            try { File.WriteAllBytes(ExePath, File.ReadAllBytes(Here)); return; }
             catch (Exception ex) when (tries < 25 && ex is IOException or UnauthorizedAccessException) { Thread.Sleep(200); }
         }
     }
