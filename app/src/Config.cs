@@ -81,6 +81,10 @@ public sealed class Config
     public bool TrayHintShown { get; set; }
     /// <summary>DeckPad's own windows: "system" (same as Windows), "on" or "off". See Theme.</summary>
     public string DarkMode { get; set; } = "system";
+    /// <summary>Longer names for the settings (see Names).</summary>
+    public bool DescriptiveNames { get; set; }
+    /// <summary>Look for a new version once a day (see Updater).</summary>
+    public bool CheckUpdates { get; set; } = true;
     public List<Page> Pages { get; set; } = new List<Page>();
     /// <summary>Plain buttons: left, middle, right. The same on every page.</summary>
     public List<ActionSpec> Buttons { get; set; } = new List<ActionSpec>();

@@ -9,14 +9,14 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Set up what each key, button and knob on your stream deck does.")]
 [assembly: AssemblyProduct("DeckPad")]
 [assembly: AssemblyCopyright("Made for friends and family")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace DeckPad;
 
 internal static class Program
 {
-    public const string Version = "1.2";
+    public const string Version = "1.3";
 
     static bool Has(string[] args, string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
 
@@ -63,7 +63,8 @@ internal static class Program
         Install.Register();
         Application.AddMessageFilter(new WheelGuard());   // scrolling must never change a setting
 
-        var app = new TrayApp(Has(args, "--tray"));
+        var app = running = new TrayApp(Has(args, "--tray"));
+        if (Has(args, "--updated")) app.ShowUpdated();
         new Thread(() =>
         {
             var handles = new WaitHandle[] { showRequest, quitRequest };
@@ -100,15 +101,37 @@ internal static class Program
         Install.DeleteFolderAfterExit();
     }
 
+    static TrayApp running;
+    static int crashShown;
+
     static void Crash(Exception ex)
     {
         Log.Write("Unexpected error: " + ex);
+        if (Interlocked.Exchange(ref crashShown, 1) == 1) return;   // one window at a time, even if it keeps going wrong
         try
         {
-            MessageBox.Show("Something went wrong in DeckPad:\n\n" + ex?.Message + "\n\nDetails were saved to " + Log.FilePath,
-                "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            string report = Report.Build(running, ex);   // on this thread: it may hold the deck's lock
+            void Show()
+            {
+                try { using var f = new ReportForm(report, ex?.Message); f.ShowDialog(); }
+                catch (Exception again)
+                {
+                    Log.Write("Error window: " + again.Message);
+                    MessageBox.Show("Something went wrong in DeckPad:\n\n" + ex?.Message + "\n\nDetails were saved to " + Log.FilePath,
+                        "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) Show();
+            else
+            {
+                var t = new Thread(Show);   // the clipboard only works from this kind of thread
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+                t.Join();
+            }
         }
         catch { }
+        finally { crashShown = 0; }
     }
 }
 

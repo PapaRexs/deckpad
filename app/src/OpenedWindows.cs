@@ -12,7 +12,7 @@ using static DeckPad.Native;
 namespace DeckPad;
 
 /// <summary>
-/// "Second press closes it" for "Open a program or file": remembers the window a press opened, so the next press of
+/// "Press again to close" for "Open a program or file": remembers the window a press opened, so the next press of
 /// the same input closes that window (as its X button would) instead of opening another one.
 /// It is the window, never the program, that is closed: explorer.exe also runs the taskbar, and calc.exe or
 /// ms-settings: only start another program and exit. A window counts only if it was not showing before the press

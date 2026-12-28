@@ -26,37 +26,37 @@ internal interface IActionHost
 
 internal static class Actions
 {
-    public static readonly (string Id, string Name)[] Types =
+    public static (string Id, string Name)[] Types => new[]
     {
-        ("none", "Do nothing"),
-        ("app", "Open a program or file"),
-        ("folder", "Open a folder"),
-        ("website", "Open a website"),
-        ("hotkey", "Press a keyboard shortcut"),
-        ("text", "Type some text"),
-        ("system", "Media, volume and microphone"),
-        ("page", "Switch page"),
+        ("none", Names.Of("None", "Do nothing")),
+        ("app", Names.Of("App", "Open a program or file")),
+        ("folder", Names.Of("Folder", "Open a folder")),
+        ("website", Names.Of("Website", "Open a website")),
+        ("hotkey", Names.Of("Hotkey", "Press a keyboard shortcut")),
+        ("text", Names.Of("Text", "Type some text")),
+        ("system", Names.Of("System", "Media, volume and microphone")),
+        ("page", Names.Of("Page", "Switch page")),
         ("scroll", "Scroll"),
-        ("brightness", "Deck brightness"),
-        ("command", "Run a command (advanced)"),
+        ("brightness", Names.Of("Brightness", "Deck brightness")),
+        ("command", Names.Of("Command", "Run a command (advanced)")),
     };
 
-    public static readonly (string Id, string Name)[] SystemOptions =
+    public static (string Id, string Name)[] SystemOptions => new[]
     {
         ("playpause", "Play / pause"), ("next", "Next track"), ("prev", "Previous track"), ("stop", "Stop"),
-        ("volup", "Volume up"), ("voldown", "Volume down"), ("mute", "Mute / unmute sound"),
-        ("micmute", "Mute / unmute microphone"), ("lock", "Lock the computer"),
+        ("volup", "Volume up"), ("voldown", "Volume down"), ("mute", Names.Of("Mute", "Mute / unmute sound")),
+        ("micmute", Names.Of("Mute mic", "Mute / unmute microphone")), ("lock", Names.Of("Lock PC", "Lock the computer")),
     };
 
     public static readonly (string Id, string Name)[] ScrollOptions =
         { ("up", "Scroll up"), ("down", "Scroll down"), ("left", "Scroll left"), ("right", "Scroll right") };
 
-    public static readonly (string Id, string Name)[] BrightnessOptions =
-        { ("up", "Brighter"), ("down", "Dimmer"), ("toggle", "Toggle") };
+    public static (string Id, string Name)[] BrightnessOptions => new[]
+        { ("up", Names.Of("Brightness up", "Brighter")), ("down", Names.Of("Brightness down", "Dimmer")), ("toggle", "Toggle") };
 
     /// <summary>The two kinds of "Toggle". Each is its own option (Target); the editor shows both under "Toggle".</summary>
-    public static readonly (string Id, string Name)[] ToggleModes =
-        { ("toggle", "Between two levels"), ("onoff", "Screen on / off") };
+    public static (string Id, string Name)[] ToggleModes => new[]
+        { ("toggle", Names.Of("Two levels", "Between two levels")), ("onoff", "Screen on / off") };
 
     public static bool IsToggle(string target) => target is "toggle" or "onoff";
 
@@ -78,7 +78,7 @@ internal static class Actions
     public static List<(string Id, string Name)> PageOptions(int pageCount)
     {
         var list = new List<(string, string)> { ("next", "Next page"), ("prev", "Previous page") };
-        for (int i = 1; i <= pageCount; i++) list.Add((i.ToString(), "Go to page " + i));
+        for (int i = 1; i <= pageCount; i++) list.Add((i.ToString(), Names.Of("Page ", "Go to page ") + i));
         return list;
     }
 
@@ -96,11 +96,11 @@ internal static class Actions
         string t = (a.Target ?? "").Trim();
         switch (a.Type)
         {
-            case "system" when t is "volup" or "voldown": return ("% volume", 1, 20, 2);
+            case "system" when t is "volup" or "voldown": return (Names.Of("%", "% volume"), 1, 20, 2);
             case "system" when t is "next" or "prev": return (Plural(a.Step, "track"), 1, 10, 1);
             case "brightness" when IsToggle(t): return null;
-            case "brightness": return ("% deck brightness", 1, 50, 10);
-            case "scroll": return (Plural(a.Step, "mouse-wheel notch", "mouse-wheel notches"), 1, 10, 1);
+            case "brightness": return (Names.Of("%", "% deck brightness"), 1, 50, 10);
+            case "scroll": return (Names.Descriptive ? Plural(a.Step, "mouse-wheel notch", "mouse-wheel notches") : Plural(a.Step, "notch", "notches"), 1, 10, 1);
             case "page" when t is "next" or "prev": return (Plural(a.Step, "page"), 1, 10, 1);
             case "hotkey": return (a.Step > 1 ? "times" : "time", 1, 10, 1);
             default: return null;
@@ -152,7 +152,7 @@ internal static class Actions
     public static string Url(string t) =>
         t.Contains("://") || t.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? t : "https://" + t;
 
-    /// <summary>Opens the program or file, or, with "Second press closes it", closes the window the last press opened.</summary>
+    /// <summary>Opens the program or file, or, with "Press again to close", closes the window the last press opened.</summary>
     static void OpenApp(ActionSpec a, string target, IActionHost host)
     {
         if (!a.SecondPressCloses) { OpenedWindows.Forget(a); Open(target, a.Args); return; }
@@ -203,7 +203,7 @@ internal static class Actions
             case "lock": LockWorkStation(); break;
             case "micmute":
                 bool? muted = Mic.Toggle();
-                if (muted == null) host.ShowOsd("Couldn't find a microphone");
+                if (muted == null) host.ShowOsd(Names.Of("No microphone", "Couldn't find a microphone"));
                 else host.MicStateChanged(muted.Value);
                 break;
         }
@@ -234,7 +234,7 @@ internal static class Actions
             return;
         }
         int? now = Speakers.ChangeVolume(percent);
-        host.ShowOsd(now == null ? "Couldn't change the volume" : $"Volume {now}%");
+        host.ShowOsd(now == null ? Names.Of("Volume unavailable", "Couldn't change the volume") : $"Volume {now}%");
     }
 
     static void Scroll(string direction, int notches)
@@ -254,21 +254,21 @@ internal static class Actions
     /// <summary>A few words for the picture of the deck.</summary>
     public static string Describe(ActionSpec a)
     {
-        if (a == null) return "Nothing";
+        if (a == null) return Names.Of("None", "Nothing");
         string t = (a.Target ?? "").Trim();
         switch (a.Type)
         {
             case "app": return t.Length == 0 ? "Open…" : ShortName(t);
             case "folder": return t.Length == 0 ? "Open folder…" : FolderName(t);
             case "website": return t.Length == 0 ? "Website…" : SiteName(t);
-            case "hotkey": return t.Length == 0 ? "Shortcut…" : Hotkey.Friendly(t);
+            case "hotkey": return t.Length == 0 ? Names.Of("Hotkey…", "Shortcut…") : Hotkey.Friendly(t);
             case "text": return "Type text";
             case "system": return OptionName(SystemOptions, t);
             case "page": return t == "next" ? "Next page" : t == "prev" ? "Previous page" : "Page " + t;
             case "scroll": return OptionName(ScrollOptions, t);
-            case "brightness": return t switch { "toggle" => "Toggle", "onoff" => "Screen on/off", "down" => "Dimmer", _ => "Brighter" };
+            case "brightness": return t switch { "toggle" => "Toggle", "onoff" => "Screen on/off", "down" => Names.Of("Brightness down", "Dimmer"), _ => Names.Of("Brightness up", "Brighter") };
             case "command": return "Command";
-            default: return "Nothing";
+            default: return Names.Of("None", "Nothing");
         }
     }
 
@@ -358,13 +358,13 @@ internal static class Actions
 /// <summary>Quick knob setups.</summary>
 internal static class Presets
 {
-    public static readonly (string Id, string Name)[] All =
+    public static (string Id, string Name)[] All => new[]
     {
-        ("volume", "Volume (turn) and mute (press)"),
-        ("music", "Music: change track (turn), play/pause (press)"),
-        ("scroll", "Scroll up and down"),
-        ("pages", "Flip through pages"),
-        ("brightness", "Deck brightness"),
+        ("volume", Names.Of("Volume", "Volume (turn) and mute (press)")),
+        ("music", Names.Of("Music", "Music: change track (turn), play/pause (press)")),
+        ("scroll", Names.Of("Scroll", "Scroll up and down")),
+        ("pages", Names.Of("Pages", "Flip through pages")),
+        ("brightness", Names.Of("Brightness", "Deck brightness")),
     };
 
     public static KnobSlot Make(string id) => id switch

@@ -48,21 +48,27 @@ Things a key, button or knob can do:
 
 IF SOMETHING ISN'T WORKING
 
-- The window says "Deck not found": unplug the deck, wait a few
-  seconds, and plug it back in, or try a different USB port.
-- The keys are dark but the deck is connected: "Deck brightness" at the
-  bottom of the window may be set all the way down (Off). Slide it right.
-- Click "Help" in DeckPad and choose Yes. This copies some technical
-  details that you can paste into a message to whoever gave you the deck.
+- The window says "Not connected": unplug the deck, wait a few seconds,
+  and plug it back in, or try a different USB port.
+- The keys are dark but the deck is connected: "Brightness" at the bottom
+  of the window may be set all the way down (Off). Slide it right.
+- Not sure what a setting means: tick "Descriptive names" at the bottom of
+  the window. The settings then get longer names, with hints.
+- Click "Help" in DeckPad, then "Copy report". Paste it into a message to
+  whoever gave you the deck. Your name and what you typed are left out.
 - Don't run the deck's original "VSD Craft" software at the same time
   as DeckPad.
 
 
 GETTING A NEWER VERSION
 
-Download DeckPad.exe from
+DeckPad tells you when there is a newer version. Click "Update to ..." in
+the window, or the message by the clock. DeckPad restarts by itself and
+keeps your setup.
+
+If that doesn't work, download DeckPad.exe from
 https://github.com/PapaRexs/deckpad/releases/latest
-and double-click it. It replaces the old one and keeps your setup.
+and double-click it. It replaces the old one.
 
 
 REMOVING DECKPAD

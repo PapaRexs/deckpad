@@ -50,11 +50,11 @@ internal sealed class ActionEditor : UserControl
             FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, S(4), 0, 0),
         };
-        tryButton = new Button { Text = "Try it now", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) };
+        tryButton = new Button { Text = Names.Of("Test", "Try it now"), AutoSize = true, Margin = new Padding(0, S(6), 0, 0) };
         tryButton.Click += (_, __) =>
         {
             try { Actions.Run(spec, host); }
-            catch (Exception ex) { MessageBox.Show(FindForm(), "That didn't work:\n\n" + ex.Message, "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex) { MessageBox.Show(FindForm(), Names.Of("Action failed:\n\n", "That didn't work:\n\n") + ex.Message, "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
         col.Controls.Add(typeBox);
         col.Controls.Add(body);
@@ -92,7 +92,7 @@ internal sealed class ActionEditor : UserControl
         stepBox.Maximum = info.Value.Max;
         stepBox.Value = Actions.Step(spec);
         loading = was;
-        stepLead.Text = turn ? "Each click:" : "Each press:";
+        stepLead.Text = Names.Of("Step:", turn ? "Each click:" : "Each press:");
         ShowStepUnit();
     }
 
@@ -145,7 +145,7 @@ internal sealed class ActionEditor : UserControl
         switch (spec.Type)
         {
             case "app":
-                body.Controls.Add(Caption("Program or file (tip: Browse starts in your Start menu):"));
+                body.Controls.Add(Caption(Names.Of("Path:", "Program or file (tip: Browse starts in your Start menu):")));
                 var options = Field(spec.Args, v => spec.Args = v);
                 body.Controls.Add(PathRow(spec.Target, v => spec.Target = v, current =>
                 {
@@ -162,14 +162,14 @@ internal sealed class ActionEditor : UserControl
                     options.Text = wanted;
                     return picked;
                 }));
-                body.Controls.Add(Caption("Extra options for the program (optional):"));
+                body.Controls.Add(Caption(Names.Of("Arguments:", "Extra options for the program (optional):")));
                 body.Controls.Add(options);
                 if (!turn)
                 {
-                    var again = new CheckBox { Text = "Second press closes it", AutoSize = true, Checked = spec.SecondPressCloses, Margin = new Padding(0, S(8), 0, 0) };
+                    var again = new CheckBox { Text = Names.Of("Toggle window", "Press again to close"), AutoSize = true, Checked = spec.SecondPressCloses, Margin = new Padding(0, S(8), 0, 0) };
                     again.CheckedChanged += (_, __) => { spec.SecondPressCloses = again.Checked; Fire(); };
                     body.Controls.Add(again);
-                    body.Controls.Add(Caption("Closes the window the first press opened, as its X button would. A program that was already open is left alone.", gray: true));
+                    Hint("Closes the window the first press opened, as its X button would. A program that was already open is left alone.");
                 }
                 break;
             case "folder":
@@ -177,27 +177,27 @@ internal sealed class ActionEditor : UserControl
                 body.Controls.Add(PathRow(spec.Target, v => spec.Target = v, BrowseFolder));
                 break;
             case "website":
-                body.Controls.Add(Caption("Web address, for example youtube.com:"));
+                body.Controls.Add(Caption(Names.Of("URL:", "Web address, for example youtube.com:")));
                 body.Controls.Add(Field(spec.Target, v => spec.Target = v));
                 break;
             case "hotkey":
-                body.Controls.Add(Caption("Click the box, then press the keys together:"));
+                body.Controls.Add(Caption(Names.Of("Hotkey:", "Click the box, then press the keys together:")));
                 body.Controls.Add(HotkeyRow());
-                body.Controls.Add(Caption("To try it, close this window and press the deck button.", gray: true));
+                Hint("To try it, close this window and press the deck button.");
                 break;
             case "text":
-                body.Controls.Add(Caption("Text to type:"));
+                body.Controls.Add(Caption(Names.Of("Text:", "Text to type:")));
                 body.Controls.Add(Field(spec.Target, v => spec.Target = v, multiline: true));
-                body.Controls.Add(Caption("To try it, close this window and press the deck button.", gray: true));
+                Hint("To try it, close this window and press the deck button.");
                 break;
             case "system": body.Controls.Add(Choice(Actions.SystemOptions)); break;
             case "page": body.Controls.Add(Choice(Actions.PageOptions(host.PageCount).ToArray())); break;
             case "scroll": body.Controls.Add(Choice(Actions.ScrollOptions)); break;
             case "brightness": BrightnessBody(); break;
             case "command":
-                body.Controls.Add(Caption("Command (runs in Command Prompt):"));
+                body.Controls.Add(Caption(Names.Of("Command:", "Command (runs in Command Prompt):")));
                 body.Controls.Add(Field(spec.Target, v => spec.Target = v));
-                var hide = new CheckBox { Text = "Hide the command window", AutoSize = true, Checked = spec.Hidden };
+                var hide = new CheckBox { Text = Names.Of("Hide window", "Hide the command window"), AutoSize = true, Checked = spec.Hidden };
                 hide.CheckedChanged += (_, __) => { spec.Hidden = hide.Checked; Fire(); };
                 body.Controls.Add(hide);
                 break;
@@ -211,6 +211,12 @@ internal sealed class ActionEditor : UserControl
     {
         var label = new Label { Text = text, AutoSize = true, MaximumSize = new Size(S(330), 0), Margin = new Padding(0, S(4), 0, S(2)) };
         return gray ? Theme.AsHelp(label) : label;
+    }
+
+    /// <summary>A gray line under a setting that explains it. The standard names go without.</summary>
+    void Hint(string text)
+    {
+        if (Names.Descriptive) body.Controls.Add(Caption(text, gray: true));
     }
 
     TextBox Field(string value, Action<string> set, bool multiline = false)
@@ -282,8 +288,9 @@ internal sealed class ActionEditor : UserControl
             modes.Visible = Actions.IsToggle(spec.Target);
             if (spec.Target == "toggle") between.Checked = true;
             if (spec.Target == "onoff") onOff.Checked = true;
-            levels.Visible = levelsNote.Visible = spec.Target == "toggle";
-            offNote.Visible = spec.Target == "onoff";
+            levels.Visible = spec.Target == "toggle";
+            levelsNote.Visible = Names.Descriptive && spec.Target == "toggle";
+            offNote.Visible = Names.Descriptive && spec.Target == "onoff";
             UpdateStep();   // "Each press" for Brighter and Dimmer only
         }
         void Pick(string target)
@@ -325,9 +332,9 @@ internal sealed class ActionEditor : UserControl
         }
         first.ValueChanged += Save;
         second.ValueChanged += Save;
-        row.Controls.Add(Words("Between", left: 0));
+        row.Controls.Add(Words(Names.Of("Levels:", "Between"), left: 0));
         row.Controls.Add(first);
-        row.Controls.Add(Words("% and"));
+        row.Controls.Add(Words(Names.Of("% /", "% and")));
         row.Controls.Add(second);
         row.Controls.Add(Words("%"));
         ShowLevels(row);
@@ -353,7 +360,7 @@ internal sealed class ActionEditor : UserControl
     {
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         var box = new HotkeyBox { Width = S(180), Text = Hotkey.Friendly(spec.Target) };
-        var win = new CheckBox { Text = "Also hold the Windows key", AutoSize = true, Checked = HasWin(spec.Target), Margin = new Padding(S(6), S(3), 0, 0) };
+        var win = new CheckBox { Text = Names.Of("Win", "Also hold the Windows key"), AutoSize = true, Checked = HasWin(spec.Target), Margin = new Padding(S(6), S(3), 0, 0) };
         var clear = new Button { Text = "Clear", AutoSize = true, Margin = new Padding(S(4), 0, 0, 0) };
 
         box.Captured += keyData =>
@@ -386,7 +393,7 @@ internal sealed class ActionEditor : UserControl
     {
         using var dlg = new OpenFileDialog
         {
-            Title = "Choose a program or file",
+            Title = Names.Of("App", "Choose a program or file"),
             Filter = "Programs and shortcuts|*.exe;*.lnk;*.bat;*.cmd|All files|*.*",
             DereferenceLinks = false,   // a shortcut comes back as itself, so its options can be read too
         };
@@ -401,7 +408,7 @@ internal sealed class ActionEditor : UserControl
 
     string BrowseFolder(string current)
     {
-        using var dlg = new FolderBrowserDialog { Description = "Choose a folder", ShowNewFolderButton = false };
+        using var dlg = new FolderBrowserDialog { Description = Names.Of("Folder", "Choose a folder"), ShowNewFolderButton = false };
         if (Directory.Exists(current)) dlg.SelectedPath = current;
         return dlg.ShowDialog(FindForm()) == DialogResult.OK ? dlg.SelectedPath : null;
     }

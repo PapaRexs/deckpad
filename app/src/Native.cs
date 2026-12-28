@@ -99,7 +99,7 @@ internal static class Native
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDC(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
 
-    // ---- Other programs' windows ("Second press closes it") -----------------
+    // ---- Other programs' windows ("Press again to close") -----------------
     public const int WM_SYSCOMMAND = 0x0112, SC_CLOSE = 0xF060, GW_OWNER = 4, GWL_EXSTYLE = -20, DWMWA_CLOAKED = 14;
     public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x08000000;
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr param);

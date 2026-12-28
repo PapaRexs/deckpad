@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using WinTimer = System.Windows.Forms.Timer;
@@ -29,6 +30,10 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     readonly Osd osd = new Osd();
     MainForm form;
     int ticks;
+    // When the key pictures are sent once more (see DeckWriter.Resend), in seconds: soon after the deck was last used,
+    // then now and then. So a key that went wrong is right again a moment after someone touches the deck.
+    const int ResendSoon = 3, ResendLater = 300;
+    int resendAt;
     bool saveDue, saveFailing;
     volatile bool shutDown;
 
@@ -47,17 +52,22 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         else Startup.FixPath();
         MicMuted = Mic.IsMuted() ?? false;
         Theme.Choose(Cfg.DarkMode);
+        Names.Descriptive = Cfg.DescriptiveNames;
 
-        var open = menu.Items.Add("Set up my deck…", null, (_, __) => ShowSettings());
+        var open = menu.Items.Add("", null, (_, __) => ShowSettings());
         open.Font = new Font(open.Font, FontStyle.Bold);
+        updateItem = new ToolStripMenuItem("", null, (_, __) => InstallUpdate()) { Visible = false };
+        menu.Items.Add(updateItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Quit DeckPad", null, (_, __) => Quit());
+        menu.Items.Add("", null, (_, __) => Quit());
+        NameMenu();
         Theme.Menu(menu);
         tray =new NotifyIcon { Icon = AppIcon, Text = "DeckPad", Visible = true, ContextMenuStrip = menu };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
+        tray.BalloonTipClicked += (_, __) => { if (updateTip) InstallUpdate(); };
         if (readFailed)
-            tray.ShowBalloonTip(10000, "DeckPad started with a fresh setup",
-                "Your saved button setup could not be read. A copy of the old file was kept in " + Store.Dir, ToolTipIcon.Warning);
+            tray.ShowBalloonTip(10000, Names.Of("Setup reset", "DeckPad started with a fresh setup"),
+                Names.Of("Saved setup unreadable. Backup: ", "Your saved button setup could not be read. A copy of the old file was kept in ") + Store.Dir, ToolTipIcon.Warning);
 
         Deck.Input += (c, k) => Post(() => HandleInput(c, k));
         Deck.ConnectionChanged += () => Post(() => form?.UpdateStatus());
@@ -101,8 +111,9 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         if (Cfg.TrayHintShown) return;
         Cfg.TrayHintShown = true;
         saveDue = true;
-        tray.ShowBalloonTip(8000, "DeckPad is still running",
-            "Your deck keeps working in the background. To change your buttons again, open DeckPad from the Start menu.", ToolTipIcon.Info);
+        updateTip = false;
+        tray.ShowBalloonTip(8000, Names.Of("DeckPad", "DeckPad is still running"),
+            Names.Of("Running in the background", "Your deck keeps working in the background. To change your buttons again, open DeckPad from the Start menu."), ToolTipIcon.Info);
     }
 
     public void Quit()
@@ -120,7 +131,106 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         shutDown = true;
         SaveNow();
         try { writer.ShutdownDeck(); } catch (Exception ex) { Log.Write("Deck shutdown: " + ex.Message); }
+        Log.Write("DeckPad closed");   // a start without this before it: DeckPad was ended from outside, or crashed
     }
+
+    // ---- Updates -----------------------------------------------------------------
+
+    readonly ToolStripMenuItem updateItem;
+    Release update;      // a newer version, once one was found
+    bool updateTip;      // the notification on screen is the one about the update
+    int updateAt = 60;   // when to look for one, in seconds: soon after the start, then once a day
+
+    public string UpdateName => update?.Name;
+    public bool Updating { get; private set; }
+
+    public void SetCheckUpdates(bool on)
+    {
+        Cfg.CheckUpdates = on;
+        saveDue = true;
+    }
+
+    /// <summary>Looks for a newer version. "done" gets null, or why it did not work; without it, a new find is announced.</summary>
+    public void CheckForUpdate(Action<string> done = null)
+    {
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Release found = null;
+            string error = null;
+            try { found = Updater.Check(); }
+            catch (Exception ex) { error = ex.Message; Log.Write("Update check: " + ex.Message); }
+            Post(() =>
+            {
+                if (error != null) updateAt = Math.Min(updateAt, ticks + 3600);   // likely no internet yet
+                else if (!Updating)
+                {
+                    bool isNew = found != null && found.Version != update?.Version;
+                    update = found;
+                    UpdateChanged();
+                    if (isNew && done == null)
+                    {
+                        updateTip = true;
+                        tray.ShowBalloonTip(10000, Names.Of($"DeckPad {found.Name} available", $"DeckPad {found.Name} is available"),
+                            Names.Of("Click to update", "Click here to update. DeckPad restarts by itself and keeps your setup."), ToolTipIcon.Info);
+                    }
+                }
+                done?.Invoke(error);
+            });
+        });
+    }
+
+    /// <summary>Downloads the new version and starts it. It closes this one, installs itself and opens again.</summary>
+    public void InstallUpdate()
+    {
+        if (update == null || Updating) return;
+        Updating = true;
+        updateTip = false;
+        UpdateChanged();
+        var release = update;
+        Log.Write("Updating to " + release.Name);
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                string exe = Updater.Download(release);
+                Post(() =>
+                {
+                    try { Updater.Run(exe, form?.Visible == true); }
+                    catch (Exception ex) { UpdateFailed(ex.Message); }
+                });
+                Thread.Sleep(30000);   // by then this copy has long been closed
+                Post(() => UpdateFailed("The new version did not start."));
+            }
+            catch (Exception ex) { Post(() => UpdateFailed(ex.Message)); }
+        });
+    }
+
+    void UpdateFailed(string why)
+    {
+        if (!Updating) return;
+        Updating = false;
+        UpdateChanged();
+        Log.Write("Update failed: " + why);
+        string text = Names.Of("Update failed:\n", "The update didn't work:\n") + why + Names.Of("\n\nOpen download page?", "\n\nOpen the download page to get it yourself?");
+        var owner = form?.Visible == true ? form : null;
+        if (MessageBox.Show(owner, text, "DeckPad", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        try { System.Diagnostics.Process.Start(Updater.Page)?.Dispose(); }
+        catch (Exception ex) { Log.Write("Download page: " + ex.Message); }
+    }
+
+    void UpdateChanged()
+    {
+        updateItem.Text = UpdateText;
+        updateItem.Visible = update != null;
+        updateItem.Enabled = !Updating;
+        form?.UpdateChanged();
+    }
+
+    public string UpdateText => Updating ? "Updating…" : "Update to " + UpdateName;
+
+    /// <summary>This is the first start after an update.</summary>
+    public void ShowUpdated() =>
+        tray.ShowBalloonTip(5000, "DeckPad", Names.Of("Updated to ", "DeckPad was updated to version ") + Program.Version, ToolTipIcon.Info);
 
     // Another program can still stop Windows from shutting down. DeckPad then carries on (OnTick connects the deck
     // again), so this must not count as DeckPad's own shutdown, which happens only once.
@@ -143,6 +253,27 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         ApplyTheme();
     }
 
+    public void SetDescriptiveNames(bool on)
+    {
+        Cfg.DescriptiveNames = on;
+        saveDue = true;
+        ApplyNames();
+    }
+
+    void ApplyNames()
+    {
+        if (Names.Descriptive == Cfg.DescriptiveNames) return;
+        Names.Descriptive = Cfg.DescriptiveNames;
+        NameMenu();
+        form?.NamesChanged();
+    }
+
+    void NameMenu()
+    {
+        menu.Items[0].Text = Names.Of("Settings…", "Set up my deck…");
+        menu.Items[3].Text = Names.Of("Quit", "Quit DeckPad");
+    }
+
     void ApplyTheme()
     {
         if (!Theme.Choose(Cfg.DarkMode)) return;
@@ -161,10 +292,24 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     {
         ticks++;
         if (!Deck.Connected) { if (ticks % 2 == 0) TryConnect(); }
-        else if (ticks % 10 == 0) writer.KeepAlive();
+        else
+        {
+            if (ticks % 10 == 0) writer.KeepAlive();
+            if (ticks >= resendAt)
+            {
+                writer.Resend();
+                resendAt = ticks + ResendLater;
+            }
+        }
         if (saveDue) SaveNow();
         if (ticks % 3 == 0) CheckMic();
         if (ticks == 5 && form == null) form = new MainForm(this);   // made ahead of time, so it opens quickly
+        if (ticks == 10 && Install.IsInstalledCopy) Updater.CleanUp();
+        if (ticks >= updateAt)
+        {
+            updateAt = ticks + 24 * 3600;
+            if (Cfg.CheckUpdates) CheckForUpdate();
+        }
     }
 
     /// <summary>Keeps a mic-mute key's look right when the mic is muted somewhere else (Windows, a call app).</summary>
@@ -189,6 +334,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     void InitDeck()
     {
         writer.Start(Cfg.Brightness);
+        resendAt = ticks + ResendSoon;
         RefreshKeys();
         form?.UpdateStatus();
     }
@@ -267,6 +413,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
 
     void HandleInput(DeckControl c, DeckInput kind)
     {
+        resendAt = ticks + ResendSoon;   // counts from the last touch, so it stays out of the way while the deck is in use
         // The deck always does its job, also while the settings window is open. Only a DeckPad pop-up in front
         // (symbol picker, file chooser, message) blocks it, so nothing changes underneath the pop-up.
         bool popupInFront = OurWindowInFront() && !(form != null && form.Visible && Form.ActiveForm == form);
@@ -292,8 +439,8 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         try { Actions.Run(a, this); }
         catch (Exception ex)
         {
-            Log.Write($"Action {a.Type} '{a.Target}' failed: {ex.Message}");
-            ShowOsd("Couldn't do that: " + ex.Message);
+            Log.Write($"Action {a.Type} failed ({ex.GetType().Name}): '{a.Target}' {ex.Message}".Replace("\r", " ").Replace("\n", " "));   // Report cuts it after the ":"
+            ShowOsd(Names.Of("Action failed: ", "Couldn't do that: ") + ex.Message);
         }
     }
 
@@ -355,20 +502,21 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         writer.SetBrightness(Cfg.Brightness);
         RefreshKeys();
         ApplyTheme();
+        ApplyNames();
         form?.Reload();
     }
 
+    /// <summary>The deck's part of the report.</summary>
     public string Diagnostics() =>
-        $"DeckPad {Program.Version}\r\nWindows {Environment.OSVersion.Version}, {(Environment.Is64BitProcess ? "64" : "32")}-bit\r\n" +
-        $"Deck: {(Deck.Connected ? Deck.Model?.Name + " " + Deck.Model?.Vid.ToString("x4") + ":" + Deck.Model?.Pid.ToString("x4") + ", serial " + Deck.Serial : "not connected")}\r\n" +
-        "Vendor USB devices:\r\n" + Deck.Diagnostics() + "Settings: " + Store.Dir + "\r\n";
+        $"Deck: {(Deck.Connected ? Deck.Model?.Name + " " + Deck.Model?.Vid.ToString("x4") + ":" + Deck.Model?.Pid.ToString("x4") : "not connected")}, brightness {Cfg.Brightness}%\r\n" +
+        "Vendor USB devices:\r\n" + Deck.Diagnostics();
 
     // ---- IActionHost --------------------------------------------------------------------
 
     public void ChangePage(string how, int count = 1)
     {
         int n = Cfg.Pages.Count;
-        if (n <= 1) { ShowOsd("There is only one page"); return; }
+        if (n <= 1) { ShowOsd(Names.Of("Only one page", "There is only one page")); return; }
         int target = how switch
         {
             "next" => PageIndex + count,
@@ -376,8 +524,10 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
             _ => int.TryParse(how, out int p) ? Math.Max(1, Math.Min(n, p)) - 1 : PageIndex,
         };
         SetPage(target);
-        ShowOsd($"Page {PageIndex + 1} of {n}: {CurrentPage.Name}");
+        ShowOsd(PageTitle);
     }
+
+    public string PageTitle => Names.Of($"{CurrentPage.Name} ({PageIndex + 1}/{Cfg.Pages.Count})", $"Page {PageIndex + 1} of {Cfg.Pages.Count}: {CurrentPage.Name}");
 
     public void ChangeBrightness(int delta)
     {
@@ -416,7 +566,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
     void BrightnessShown()
     {
         form?.SyncBrightness();
-        ShowOsd(Cfg.Brightness == 0 ? "Deck screen off" : $"Deck brightness {Cfg.Brightness}%");
+        ShowOsd(Cfg.Brightness == 0 ? Names.Of("Screen off", "Deck screen off") : Names.Of("Brightness ", "Deck brightness ") + Cfg.Brightness + "%");
     }
 
     public void ShowOsd(string text)
@@ -429,7 +579,7 @@ internal sealed class TrayApp : ApplicationContext, IActionHost
         MicMuted = muted;
         RefreshKeys();
         form?.KeysChanged();
-        ShowOsd(muted ? "Microphone muted" : "Microphone on");
+        ShowOsd(muted ? Names.Of("Mic muted", "Microphone muted") : Names.Of("Mic on", "Microphone on"));
     }
 }
 

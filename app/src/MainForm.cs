@@ -26,13 +26,14 @@ internal sealed class MainForm : Form
     readonly DeckView view;
     readonly Panel editor;
     readonly Label pageLabel, statusLabel, brightValue;
-    readonly Button prevButton, nextButton, deleteButton;
+    readonly Button prevButton, nextButton, deleteButton, updateButton;
     readonly TrackBar brightness;
-    readonly CheckBox startup;
+    readonly CheckBox startup, longNames;
     readonly ComboBox darkMode;
     readonly Dictionary<int, Bitmap> previews = new Dictionary<int, Bitmap>();
     DeckControl selected = DeckControl.Key1;
     bool loading;
+    readonly List<Action> named = new List<Action>();   // sets the texts that are there all the time (see Named)
 
     // Parts of the key editor that need refreshing.
     PictureBox lookPreview;
@@ -53,7 +54,7 @@ internal sealed class MainForm : Form
     public MainForm(TrayApp app)
     {
         this.app = app;
-        Text = "DeckPad: set up your deck";
+        Named(this, "DeckPad", "DeckPad: set up your deck");
         Icon = TrayApp.AppIcon;
         Font = SystemFonts.MessageBoxFont;
         AutoScaleMode = AutoScaleMode.None;
@@ -73,9 +74,9 @@ internal sealed class MainForm : Form
         prevButton = MakeButton("◀", () => app.SetPage(app.PageIndex - 1));
         pageLabel = new Label { AutoSize = true, Font = new Font(Font.FontFamily, Font.Size + 2, FontStyle.Bold), Margin = new Padding(S(6), S(5), S(6), 0) };
         nextButton = MakeButton("▶", () => app.SetPage(app.PageIndex + 1));
-        var addButton = MakeButton("Add page", AddPage);
-        var renameButton = MakeButton("Rename page", RenamePage);
-        deleteButton = MakeButton("Delete page", DeletePage);
+        var addButton = Named(MakeButton("", AddPage), "Add", "Add page");
+        var renameButton = Named(MakeButton("", RenamePage), "Rename", "Rename page");
+        deleteButton = Named(MakeButton("", DeletePage), "Delete", "Delete page");
         addButton.Margin = new Padding(S(18), S(3), S(3), S(3));
         top.Controls.AddRange(new Control[] { prevButton, pageLabel, nextButton, addButton, renameButton, deleteButton });
 
@@ -83,7 +84,6 @@ internal sealed class MainForm : Form
         var look = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right, WrapContents = false, Padding = new Padding(0, S(8), S(10), S(2)) };
         var darkLabel = new Label { Text = "Dark mode:", AutoSize = true, Margin = new Padding(0, S(7), 0, 0) };
         darkMode = new PickBox { Width = S(130), Margin = new Padding(S(4), S(3), 0, 0) };
-        foreach (var c in Theme.Choices) darkMode.Items.Add(c.Name);
         darkMode.SelectedIndexChanged += (_, __) =>
         {
             if (!loading && darkMode.SelectedIndex >= 0) app.SetDarkMode(Theme.Choices[darkMode.SelectedIndex].Id);
@@ -105,13 +105,15 @@ internal sealed class MainForm : Form
         view = new DeckView(s) { KeyArt = KeyArt, Caption = CaptionFor };
         view.ControlClicked += c => Select(c, fromDeck: false);
         left.Controls.Add(view);
-        left.Controls.Add(Theme.AsHelp(new Label
+        var hint = Theme.AsHelp(new Label
         {
-            AutoSize = true, MaximumSize = new Size(S(470), 0), Margin = new Padding(S(4), S(8), 0, 0),
+            AutoSize = true, MaximumSize = new Size(S(470), 0), Margin = new Padding(S(4), S(8), 0, 0), Visible = Names.Descriptive,
             Text = "Click a key, button or knob in the picture to change what it does.\r\n" +
                    "Pressing a button on the deck lights it up in this picture.\r\n" +
                    "Changes are saved straight away.",
-        }));
+        });
+        named.Add(() => hint.Visible = Names.Descriptive);
+        left.Controls.Add(hint);
 
         editor = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(S(6), S(4), S(10), S(10)) };
         middle.Controls.Add(left, 0, 0);
@@ -120,7 +122,8 @@ internal sealed class MainForm : Form
         // ---- Bottom: status and general settings ----
         var bottom = Theme.AsBar(new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(S(10), S(6), S(10), S(6)) });
         statusLabel = new Label { AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, S(8), S(20), 0) };
-        var brightLabel = new Label { Text = "Deck brightness:", AutoSize = true, Margin = new Padding(0, S(8), 0, 0) };
+        var brightLabel = new Label { AutoSize = true, Margin = new Padding(0, S(8), 0, 0) };
+        Named(brightLabel, "Brightness:", "Deck brightness:");
         brightness = new TrackBar { Minimum = 0, Maximum = 100, TickFrequency = 10, SmallChange = 10, LargeChange = 10, Width = S(120), AutoSize = false, Height = S(32), TickStyle = TickStyle.None };
         brightValue = new Label { AutoSize = true, MinimumSize = new Size(S(34), 0), Margin = new Padding(0, S(8), 0, 0) };
         brightness.ValueChanged += (_, __) =>
@@ -132,13 +135,19 @@ internal sealed class MainForm : Form
         startup.CheckedChanged += (_, __) =>
         {
             try { Startup.Set(startup.Checked); }
-            catch (Exception ex) { MessageBox.Show(this, "Could not change this setting:\n" + ex.Message, "DeckPad"); }
+            catch (Exception ex) { MessageBox.Show(this, Names.Of("Startup setting failed:\n", "Could not change this setting:\n") + ex.Message, "DeckPad"); }
         };
-        bottom.Controls.AddRange(new Control[]
+        longNames = new CheckBox { Text = "Descriptive names", AutoSize = true, Margin = new Padding(0, S(7), S(10), 0) };
+        longNames.CheckedChanged += (_, __) => { if (!loading) app.SetDescriptiveNames(longNames.Checked); };
+        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };   // together on one line
+        updateButton = MakeButton("", app.InstallUpdate);
+        updateButton.Visible = false;
+        buttons.Controls.AddRange(new Control[]
         {
-            statusLabel, brightLabel, brightness, brightValue, startup,
-            MakeButton("Save a copy…", ExportSetup), MakeButton("Load a copy…", ImportSetup), MakeButton("Help", ShowHelp),
+            updateButton,
+            MakeButton("Export…", ExportSetup), MakeButton("Import…", ImportSetup), MakeButton("Help", ShowHelp),
         });
+        bottom.Controls.AddRange(new Control[] { statusLabel, brightLabel, brightness, brightValue, startup, longNames, buttons });
 
         root.Controls.Add(header, 0, 0);
         root.Controls.Add(middle, 0, 1);
@@ -149,6 +158,7 @@ internal sealed class MainForm : Form
         editorTimer.Tick += (_, __) => CatchUp();
         Theme.Follow(this);   // also colours everything added later, such as the editor on the right
         Reload();
+        UpdateChanged();
         LayoutPause.End(root);
     }
 
@@ -161,12 +171,67 @@ internal sealed class MainForm : Form
         return b;
     }
 
+    /// <summary>Gives a part that is there all the time its name, now and whenever "Descriptive names" is switched.</summary>
+    T Named<T>(T c, string standard, string descriptive) where T : Control
+    {
+        var size = c.Size;
+        void Set()
+        {
+            c.Text = Names.Of(standard, descriptive);
+            if (c is Button) c.Size = size;   // a button grows with its text but never shrinks back by itself
+        }
+        named.Add(Set);
+        Set();
+        return c;
+    }
+
     // ---- Called by TrayApp --------------------------------------------------
+
+    /// <summary>A newer version was found, or is being installed.</summary>
+    public void UpdateChanged()
+    {
+        updateButton.Text = app.UpdateText;
+        updateButton.Enabled = !app.Updating;
+        updateButton.Visible = app.UpdateName != null;
+    }
+
+    /// <summary>"Descriptive names" was switched: names everything again. The editors are made again.</summary>
+    public void NamesChanged()
+    {
+        SuspendLayout();
+        ForgetEditors();
+        if (keyPanel != null)
+        {
+            if (keyPanel == shownPanel) shownPanel = null;
+            lookPreview.Image?.Dispose();
+            keyPanel.Dispose();
+            keyPanel = null;
+            lookPreview = null;
+        }
+        LayoutPause.Begin(this);
+        foreach (var set in named) set();
+        SyncNames();
+        UpdateStatus();
+        UpdatePageBar();
+        SyncDarkMode();
+        LayoutPause.End(this);
+        ShowEditor();
+        view.Invalidate();
+        ResumeLayout();
+    }
+
+    void SyncNames()
+    {
+        loading = true;
+        longNames.Checked = app.Cfg.DescriptiveNames;
+        loading = false;
+    }
 
     public void Reload()
     {
         ClearPreviews();
         SyncBrightness();
+        SyncNames();
         SyncDarkMode();
         UpdatePageBar();
         UpdateStatus();
@@ -225,6 +290,8 @@ internal sealed class MainForm : Form
     void SyncDarkMode()
     {
         loading = true;
+        darkMode.Items.Clear();
+        foreach (var c in Theme.Choices) darkMode.Items.Add(c.Name);
         int i = Array.FindIndex(Theme.Choices, c => c.Id == app.Cfg.DarkMode);
         darkMode.SelectedIndex = i < 0 ? 0 : i;
         loading = false;
@@ -250,12 +317,12 @@ internal sealed class MainForm : Form
         if (app.Deck.Connected)
         {
             var m = app.Deck.Model;
-            statusLabel.Text = "● Deck connected" + (m != null ? ": " + m.Name + (m.Tested ? "" : " (not tested with DeckPad)") : "");
+            statusLabel.Text = Names.Of("● Connected", "● Deck connected") + (m != null ? ": " + m.Name + (m.Tested ? "" : Names.Of(" (untested)", " (not tested with DeckPad)")) : "");
             statusLabel.ForeColor = Theme.Good;
         }
         else
         {
-            statusLabel.Text = "● Deck not found. Plug it in; DeckPad keeps looking.";
+            statusLabel.Text = Names.Of("● Not connected", "● Deck not found. Plug it in; DeckPad keeps looking.");
             statusLabel.ForeColor = Theme.Bad;
         }
     }
@@ -324,7 +391,7 @@ internal sealed class MainForm : Form
     void UpdatePageBar()
     {
         int n = app.Cfg.Pages.Count;
-        pageLabel.Text = $"Page {app.PageIndex + 1} of {n}: {app.CurrentPage.Name}";
+        pageLabel.Text = app.PageTitle;
         prevButton.Enabled = nextButton.Enabled = deleteButton.Enabled = n > 1;
     }
 
@@ -339,14 +406,14 @@ internal sealed class MainForm : Form
         app.SetPage(at);
         ForgetEditors();   // "Go to page ..." lists have one page more
         ShowEditor();
-        if (noSwitcher)
-            MessageBox.Show(this, "Page added. To switch pages on the deck, set a button or knob to \"Switch page\".", "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (noSwitcher && Names.Descriptive)
+            MessageBox.Show(this, "Page added. To switch pages on the deck, set a button or knob to \"" + PageAction + "\".", "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     void RenamePage()
     {
         var page = app.CurrentPage;   // the deck can switch pages while the question is open
-        string name = Microsoft.VisualBasic.Interaction.InputBox("Name for this page:", "Rename page", page.Name);
+        string name = Microsoft.VisualBasic.Interaction.InputBox(Names.Of("Name:", "Name for this page:"), "Rename page", page.Name);
         if (string.IsNullOrWhiteSpace(name)) return;
         page.Name = name.Trim();
         app.ConfigChanged();
@@ -358,7 +425,7 @@ internal sealed class MainForm : Form
     {
         if (app.Cfg.Pages.Count <= 1) return;
         var page = app.CurrentPage;   // the deck can switch pages while the question is open
-        if (MessageBox.Show(this, $"Delete page \"{page.Name}\" and its 6 keys?", "Delete page", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, Names.Of($"Delete page \"{page.Name}\"?", $"Delete page \"{page.Name}\" and its 6 keys?"), "Delete page", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         int at = app.Cfg.Pages.IndexOf(page);
         if (at < 0) return;
         int shown = app.PageIndex > at ? app.PageIndex - 1 : app.PageIndex;
@@ -371,20 +438,22 @@ internal sealed class MainForm : Form
 
     // ---- Editor ---------------------------------------------------------------------
 
+    static string PageAction => Actions.OptionName(Actions.Types, "page");
+
     static string TitleOf(DeckControl c) => c switch
     {
-        DeckControl.Key1 => "Screen key 1 (top left)",
-        DeckControl.Key2 => "Screen key 2 (top middle)",
-        DeckControl.Key3 => "Screen key 3 (top right)",
-        DeckControl.Key4 => "Screen key 4 (bottom left)",
-        DeckControl.Key5 => "Screen key 5 (bottom middle)",
-        DeckControl.Key6 => "Screen key 6 (bottom right)",
+        DeckControl.Key1 => Names.Of("Key 1", "Screen key 1 (top left)"),
+        DeckControl.Key2 => Names.Of("Key 2", "Screen key 2 (top middle)"),
+        DeckControl.Key3 => Names.Of("Key 3", "Screen key 3 (top right)"),
+        DeckControl.Key4 => Names.Of("Key 4", "Screen key 4 (bottom left)"),
+        DeckControl.Key5 => Names.Of("Key 5", "Screen key 5 (bottom middle)"),
+        DeckControl.Key6 => Names.Of("Key 6", "Screen key 6 (bottom right)"),
         DeckControl.ButtonLeft => "Left button",
         DeckControl.ButtonMiddle => "Middle button",
         DeckControl.ButtonRight => "Right button",
-        DeckControl.KnobBig => "Big knob (top)",
-        DeckControl.KnobLeft => "Small knob (left)",
-        _ => "Small knob (right)",
+        DeckControl.KnobBig => Names.Of("Big knob", "Big knob (top)"),
+        DeckControl.KnobLeft => Names.Of("Left knob", "Small knob (left)"),
+        _ => Names.Of("Right knob", "Small knob (right)"),
     };
 
     void ShowEditor()
@@ -470,6 +539,7 @@ internal sealed class MainForm : Form
         var col = Column();
         col.Controls.Add(keyTitle = Title(""));
         col.Controls.Add(keyNote = Note(""));
+        keyNote.Visible = Names.Descriptive;
         keyAction = new ActionEditor(app, s);
         keyAction.Changed += (_, __) =>
         {
@@ -478,8 +548,8 @@ internal sealed class MainForm : Form
             KeyChanged(keyIndex);
             SyncLook(slot);
         };
-        col.Controls.Add(Group("When this key is pressed", keyAction));
-        col.Controls.Add(Group("How the key looks", BuildLook()));
+        col.Controls.Add(Group(Names.Of("Action", "When this key is pressed"), keyAction));
+        col.Controls.Add(Group(Names.Of("Appearance", "How the key looks"), BuildLook()));
         return col;
     }
 
@@ -506,7 +576,7 @@ internal sealed class MainForm : Form
         lookPreview = new PictureBox { Size = new Size(S(96), S(96)), SizeMode = PictureBoxSizeMode.Zoom, Margin = new Padding(0, S(4), S(12), 0) };
 
         var right = Column();
-        right.Controls.Add(new Label { Text = "Words on the key (leave empty for none):", AutoSize = true });
+        right.Controls.Add(new Label { Text = Names.Of("Label:", "Words on the key (leave empty for none):"), AutoSize = true });
         labelBox = new TextBox { Width = S(210), };
         labelBox.TextChanged += (_, __) =>
         {
@@ -532,11 +602,11 @@ internal sealed class MainForm : Form
             SyncLook(slot);
         }));
         row1.Controls.Add(MakeButton("Picture…", () => PickPicture(keySlot)));
-        programIconButton = MakeButton("Program's icon", () =>
+        programIconButton = MakeButton(Names.Of("App icon", "Program's icon"), () =>
         {
             var slot = keySlot;
             string name = ProgramIcons.Save(slot.Action.Target);
-            if (name.Length == 0) { MessageBox.Show(this, "Couldn't get an icon from that program.", "DeckPad"); return; }
+            if (name.Length == 0) { MessageBox.Show(this, Names.Of("No icon found.", "Couldn't get an icon from that program."), "DeckPad"); return; }
             slot.Icon.Image = name;
             slot.Icon.Symbol = "";
             slot.Icon.Auto = false;
@@ -547,7 +617,7 @@ internal sealed class MainForm : Form
         right.Controls.Add(row1);
 
         var row2 = Row();
-        row2.Controls.Add(MakeButton("No symbol or picture", () =>
+        row2.Controls.Add(MakeButton(Names.Of("No icon", "No symbol or picture"), () =>
         {
             var slot = keySlot;
             slot.Icon.Symbol = "";
@@ -556,7 +626,7 @@ internal sealed class MainForm : Form
             KeyChanged(keyIndex);
             SyncLook(slot);
         }));
-        row2.Controls.Add(MakeButton("Automatic", () =>
+        row2.Controls.Add(MakeButton(Names.Of("Auto", "Automatic"), () =>
         {
             var slot = keySlot;
             slot.Icon = Actions.AutoIcon(slot.Action, slot.Icon);
@@ -565,9 +635,9 @@ internal sealed class MainForm : Form
         }));
         right.Controls.Add(row2);
 
-        right.Controls.Add(new Label { Text = "Background colour:", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) });
+        right.Controls.Add(new Label { Text = Names.Of("Background:", "Background colour:"), AutoSize = true, Margin = new Padding(0, S(6), 0, 0) });
         AddSwatches(right, Palette, () => Colors.Parse(keySlot.Icon.Back, Color.Black), hex => { keySlot.Icon.Back = hex; KeyChanged(keyIndex); UpdatePreview(keySlot); });
-        right.Controls.Add(new Label { Text = "Text colour:", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) });
+        right.Controls.Add(new Label { Text = Names.Of("Text:", "Text colour:"), AutoSize = true, Margin = new Padding(0, S(6), 0, 0) });
         AddSwatches(right, TextPalette, () => Colors.Parse(keySlot.Icon.Fore, Color.White), hex => { keySlot.Icon.Fore = hex; KeyChanged(keyIndex); UpdatePreview(keySlot); });
 
         grid.Controls.Add(lookPreview, 0, 0);
@@ -602,7 +672,7 @@ internal sealed class MainForm : Form
 
     void PickPicture(KeySlot slot)
     {
-        using var dlg = new OpenFileDialog { Title = "Choose a picture for this key", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico" };
+        using var dlg = new OpenFileDialog { Title = Names.Of("Picture", "Choose a picture for this key"), Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
@@ -613,7 +683,7 @@ internal sealed class MainForm : Form
             KeyChanged(keyIndex);
             SyncLook(slot);
         }
-        catch (Exception ex) { MessageBox.Show(this, "Couldn't use that picture:\n" + ex.Message, "DeckPad"); }
+        catch (Exception ex) { MessageBox.Show(this, Names.Of("Picture not supported:\n", "Couldn't use that picture:\n") + ex.Message, "DeckPad"); }
     }
 
     void KeyChanged(int idx)
@@ -653,21 +723,21 @@ internal sealed class MainForm : Form
 
     void BuildButton(FlowLayoutPanel col, int b)
     {
-        col.Controls.Add(Note("This button has no screen. It does the same thing on every page."));
+        if (Names.Descriptive) col.Controls.Add(Note("This button has no screen. It does the same thing on every page."));
         var actionEditor = new ActionEditor(app, s);
         actionEditor.Bind(app.Cfg.Buttons[b]);
         actionEditor.Changed += (_, __) => { view.Invalidate(); app.ConfigChanged(); };
-        col.Controls.Add(Group("When this button is pressed", actionEditor));
+        col.Controls.Add(Group(Names.Of("Action", "When this button is pressed"), actionEditor));
     }
 
     void BuildKnob(FlowLayoutPanel col, int k)
     {
         var knob = app.Cfg.Knobs[k];
-        col.Controls.Add(Note("The knob does the same thing on every page. Under each turn, \"Each click\" sets how much one click of the knob does."));
+        if (Names.Descriptive) col.Controls.Add(Note("The knob does the same thing on every page. Under each turn, \"Each click\" sets how much one click of the knob does."));
 
         var presetBox = new PickBox { Width = S(340) };
         foreach (var p in Presets.All) presetBox.Items.Add(p.Name);
-        presetBox.Items.Add("Custom (set each part below)");
+        presetBox.Items.Add(Names.Of("Custom", "Custom (set each part below)"));
 
         var turnLeft = new ActionEditor(app, s, turn: true);
         var turnRight = new ActionEditor(app, s, turn: true);
@@ -705,52 +775,57 @@ internal sealed class MainForm : Form
 
         BindAll();
         SyncPreset();
-        col.Controls.Add(Group("Quick setup", presetBox));
-        col.Controls.Add(Group("Turn left (anticlockwise)", turnLeft));
-        col.Controls.Add(Group("Turn right (clockwise)", turnRight));
-        col.Controls.Add(Group("Press the knob", press));
+        col.Controls.Add(Group(Names.Of("Preset", "Quick setup"), presetBox));
+        col.Controls.Add(Group(Names.Of("Turn left", "Turn left (anticlockwise)"), turnLeft));
+        col.Controls.Add(Group(Names.Of("Turn right", "Turn right (clockwise)"), turnRight));
+        col.Controls.Add(Group(Names.Of("Press", "Press the knob"), press));
     }
 
-    // ---- Save / load / help ---------------------------------------------------------
+    // ---- Export / import / help ---------------------------------------------------------
 
     void ExportSetup()
     {
-        using var dlg = new SaveFileDialog { Title = "Save a copy of this setup", Filter = "DeckPad setup (*.deckpad)|*.deckpad", FileName = "My deck setup.deckpad" };
+        using var dlg = new SaveFileDialog { Title = Names.Of("Export", "Export this setup"), Filter = "DeckPad setup (*.deckpad)|*.deckpad", FileName = "My deck setup.deckpad" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
             Store.Export(app.Cfg, dlg.FileName);
-            MessageBox.Show(this, "Saved.\n\nTo use it on another computer, open DeckPad there and choose \"Load a copy…\". " +
-                "Or put the file next to DeckPad.exe before DeckPad is started there for the first time.", "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, Names.Of("Exported.",
+                "Exported.\n\nTo use it on another computer, open DeckPad there and choose \"Import…\". " +
+                "Or put the file next to DeckPad.exe before DeckPad is started there for the first time."), "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex) { MessageBox.Show(this, "Couldn't save:\n" + ex.Message, "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex) { MessageBox.Show(this, Names.Of("Export failed:\n", "Couldn't export:\n") + ex.Message, "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     void ImportSetup()
     {
-        using var dlg = new OpenFileDialog { Title = "Load a saved setup", Filter = "DeckPad setup (*.deckpad)|*.deckpad" };
+        using var dlg = new OpenFileDialog { Title = Names.Of("Import", "Import a setup"), Filter = "DeckPad setup (*.deckpad)|*.deckpad" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        if (MessageBox.Show(this, "Replace your current setup with the one in this file?", "Load a copy", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, Names.Of("Replace current setup?", "Replace your current setup with the one in this file?"), "Import", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try { app.ReplaceConfig(Store.Import(dlg.FileName)); }
-        catch (Exception ex) { MessageBox.Show(this, "Couldn't load that file:\n" + ex.Message, "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex) { MessageBox.Show(this, Names.Of("Import failed:\n", "Couldn't import that file:\n") + ex.Message, "DeckPad", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     void ShowHelp()
     {
-        string text =
-            "DeckPad " + Program.Version + "\n\n" +
+        string text = "DeckPad " + Program.Version + "\n\n" + Names.Of(
+            "• Click a control to edit it. Changes save automatically.\n" +
+            "• Keys are per page. Buttons and knobs are shared.\n" +
+            "• Closing the window keeps DeckPad running.\n" +
+            "• Quit: right-click the tray icon.\n\n" +
+            "Settings: " + Store.Dir,
             "• Click a key, button or knob in the picture, then choose what it does. Changes save straight away.\n" +
-            "• Screen keys belong to a page. Add pages for more keys, and set a button or knob to \"Switch page\".\n" +
+            "• Screen keys belong to a page. Add pages for more keys, and set a button or knob to \"" + PageAction + "\".\n" +
             "• Buttons and knobs do the same thing on every page.\n" +
             "• Closing this window keeps DeckPad running in the background, so the deck keeps working. " +
             "To come back here, open DeckPad from the Start menu.\n" +
             "• To quit, right-click the DeckPad icon by the clock (it may be under the ^ arrow). " +
-            "To remove it, use Settings > Apps.\n\n" +
-            "Your settings are kept in:\n" + Store.Dir + "\n\n" +
-            "Copy technical details to the clipboard (useful if something isn't working)?";
-        if (MessageBox.Show(this, text, "DeckPad help", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return;
-        try { Clipboard.SetText(app.Diagnostics()); MessageBox.Show(this, "Copied. Paste it into a message to whoever set up your deck.", "DeckPad"); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "DeckPad"); }
+            "To remove it, use Settings > Apps.\n" +
+            "• If something isn't working, click \"Copy report\" and paste it into a message to whoever gave you the deck. " +
+            "Your name, what you typed and the deck's serial number are left out.\n\n" +
+            "Your settings are kept in:\n" + Store.Dir);
+        using var f = new HelpForm(app, text);
+        f.ShowDialog(this);
     }
 }
 
@@ -762,7 +837,7 @@ internal sealed class SymbolPicker : Form
 
     public SymbolPicker(float s)
     {
-        Text = "Choose a symbol";
+        Text = Names.Of("Symbol", "Choose a symbol");
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;

@@ -15,7 +15,7 @@ namespace DeckPad;
 /// </summary>
 internal static class Theme
 {
-    public static readonly (string Id, string Name)[] Choices = { ("system", "Same as Windows"), ("on", "On"), ("off", "Off") };
+    public static (string Id, string Name)[] Choices => new[] { ("system", Names.Of("System", "Same as Windows")), ("on", "On"), ("off", "Off") };
 
     public static bool Dark { get; private set; }
 
